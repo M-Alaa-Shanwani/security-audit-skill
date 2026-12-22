@@ -28,6 +28,7 @@ Smallest change that closes the finding. No refactors, renames or formatting. Ne
 4. **List who uses it today**: web, admin, released mobile versions, webhooks, jobs, staff. The exact request each one sends must still work.
    - Only the attacker is refused → fix it.
    - Someone must first do a step (setting, migration, permission grant) → fix it and put the step in the team actions with what happens if it is skipped.
+   - Who uses it cannot be seen in the code → question in `questions.tsv`, wait for the answer, then fix so that every caller the owner named keeps working.
    - A caller you cannot update must change → do not ship it; write the question for the owner. Example: a 6-digit OTP is safe when the app shows a free text field, and is a question when a released app only accepts shorter codes.
 5. **Fix at the narrowest shared place** with the project's own helper, then rerun the new test and the related ones. A test that asserted the vulnerable behaviour is updated; any other failure means the fix is wrong.
 

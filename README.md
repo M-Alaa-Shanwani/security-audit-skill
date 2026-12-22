@@ -34,7 +34,8 @@ Open Claude Code in your project, in a new session:
 | Command | What it does |
 |---|---|
 | `/security-audit` | Audits, writes the reports, then asks what to fix |
-| `/security-audit full` | Audits, fixes and checks again without stopping to ask |
+| `/security-audit deep` | The same, and reviews every reachable method and reads the sensitive files in full. Takes longer and uses more quota |
+| `/security-audit full` | `deep`, then fixes and checks again without stopping to ask |
 | `/security-audit fix` | Continues fixing from existing reports |
 | `/security-audit quick` | Automatic checks only |
 | `/security-audit diff` | Reviews the current branch before a merge, including protections it removed |
@@ -47,7 +48,7 @@ If a session stops halfway, run `/security-audit` again and it continues.
 
 | Area | Examples |
 |---|---|
-| Access | Endpoints open without login, missing permissions, reading other users' records |
+| Access | Endpoints open without login, missing permissions, reading other users' records, forgotten methods, guards that never run |
 | Login | Brute force, one-time codes, password reset, default admin accounts, token validation |
 | Rate limits | Global limits, login and SMS limits, request and page size, timeouts, real client IP behind a proxy |
 | Money | Payment confirmation, prices from the request, coupons, race conditions |
@@ -65,9 +66,10 @@ In `security-reports/`: a dashboard, a report before the fixes, a report after t
 
 ## Limits
 
-- No tool finds every vulnerability. Controls that were not reviewed are marked that way.
+- No tool finds every vulnerability. Controls and methods that were not reviewed are marked that way, and each pass says whether it was tested, read, or only matched by a pattern.
 - Fixes go to a new branch as local commits. The skill is instructed not to push, deploy, connect to a database or call a live server.
 - It does not add bots, CI workflows or hooks (such as Dependabot) unless you ask for them or confirm.
+- A fix that could lock out staff, an app or a partner waits for your answer, also with `full`.
 - Secret values are masked; reports name the file and line.
 - The live site is protected only after you deploy the fixes and do the manual actions.
 

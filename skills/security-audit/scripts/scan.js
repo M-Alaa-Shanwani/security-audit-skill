@@ -6,15 +6,19 @@
 //   node scan.js <project> --no-deps               skip the package audits (offline / faster)
 //   node scan.js <project> --full                  ignore the previous audit (default: re-check only what changed)
 //   node scan.js read <project> <file:from-to> ... print several code windows in ONE call, secrets masked
+//   node scan.js methods <project>                 list every reachable method, what looks wrong, and guards that may not guard
+//   node scan.js next <project>                    the next pack of code to review, until it says DONE
 //   node scan.js verify <project>                  after fixes: re-run the machine checks, print what still fails
 'use strict';
 const fs = require('fs'), path = require('path'), { spawnSync, spawn } = require('child_process');
-const CONTROLS = require('./controls.js');
+const CONTROLS = require('./controls.js'), METHODS = require('./methods.js');
 const argv = process.argv.slice(2);
-const cmd = ['read', 'verify'].includes(argv[0]) ? argv.shift() : 'scan';
+const cmd = ['read', 'verify', 'methods', 'next'].includes(argv[0]) ? argv.shift() : 'scan';
 const flags = new Set(argv.filter(a => a.startsWith('--'))), args = argv.filter(a => !a.startsWith('--'));
 const ROOT = path.resolve(args.shift() || '.');
 if (!fs.existsSync(ROOT) || !fs.statSync(ROOT).isDirectory()) { console.error('Not a directory: ' + ROOT); process.exit(64); }
+
+const outArg = argv.find(a => a.startsWith('--out=')), DATA = outArg ? path.resolve(outArg.slice(6)) : path.join(ROOT, 'security-reports', 'data');
 
 // ---------------------------------------------------------------- masking
 const TOKEN = /(sk-(?:proj-|ant-)?|sk_live_|AKIA|AIza|gh[pousr]_|xox[bpas]-|eyJ)[A-Za-z0-9_\-.]{8,}/g;
@@ -29,20 +33,20 @@ function maskConfig(s) { return mask(s).replace(/("[\w:.]*(?:Key|Secret|Password
 
 // ---------------------------------------------------------------- read mode
 if (cmd === 'read') {
-  let total = 0, all = null;
-  const findFile = n => { if (!all) { const g = spawnSync('git', ['-C', ROOT, 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 1 << 28 }); all = (g.stdout || '').split('\n').filter(z => z && !/(^|\/)(node_modules|\.claude|worktrees|bin|obj|publish)\//.test(z)); } const hit = all.filter(z => ('/' + z).endsWith('/' + n)); return hit.length ? hit : all.filter(z => path.posix.basename(z) === path.posix.basename(n)); };
+  let total = 0, all = null; const log = METHODS.readLog(DATA);
+  const findFile = n => { all ??= METHODS.projectFiles(ROOT); const hit = all.filter(z => ('/' + z).endsWith('/' + n)); return hit.length ? hit : all.filter(z => path.posix.basename(z) === path.posix.basename(n)); };
   for (const a of args) {
     const m = a.match(/^(.*?):(\d+)(?:-(\d+))?$/) || [a, a, '1', '120'];
     let f = path.resolve(ROOT, m[1]); if (!f.startsWith(ROOT)) continue; if (!fs.existsSync(f)) { const c = findFile(m[1]); if (c.length !== 1) { console.log(`? ${m[1]}: ${c.length ? 'several matches: ' + c.slice(0, 4).join(', ') : 'not found'}`); continue; } f = path.join(ROOT, c[0]); }
-    const lines = fs.readFileSync(f, 'utf8').split(/\r?\n/), from = +m[2], want = +(m[3] || from + 30), to = Math.min(want, from + 120, lines.length);
+    const rel = path.relative(ROOT, f).replace(/\\/g, '/'), whole = fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''), lines = whole.split(/\r?\n/), from = +m[2], want = +(m[3] || from + 30), to = Math.min(want, from + 120, lines.length);
     console.log(`## ${m[1]}:${from}-${to}${to < Math.min(want, lines.length) ? `  (cut at 120 lines; continue from ${to + 1})` : ''}`);
     for (let i = from; i <= to; i++) {
       const raw = lines[i - 1];
       const t = `${i}|${CONFIG.test(m[1]) ? maskConfig(raw) : mask(raw)}`.slice(0, 260); // whitespace kept exactly: edits are built from this output
-      total += t.length; if (total > 24000) { console.log(`... call limit reached. Not shown: ${m[1]}:${i}-${to} ${args.slice(args.indexOf(a) + 1).join(' ')}`); process.exit(0); } console.log(t);
+      total += t.length; if (total > 24000) { console.log(`... call limit reached. Not shown: ${m[1]}:${i}-${to} ${args.slice(args.indexOf(a) + 1).join(' ')}`); log.save(); process.exit(0); } console.log(t); log.add(rel, whole, i, i);
     }
   }
-  process.exit(0);
+  log.save(); process.exit(0);
 }
 
 // ---------------------------------------------------------------- project files
@@ -152,6 +156,8 @@ const isRead = e => /^(Get|Find|List|Search|Index|Details|Check|Is|Has|Count|Loa
 const openW = eps.filter(e => ['OPEN', 'BASE?'].includes(e.p) && !isRead(e)), pages = eps.filter(e => e.p === 'OPEN' && isRead(e) && e.kind === 'controller' && /\bView\(|Redirect/.test(e.body)), openR = eps.filter(e => e.p === 'OPEN' && isRead(e) && !pages.includes(e)), pubW = eps.filter(e => e.p === 'PUBLIC' && !isRead(e));
 const loginOnly = eps.filter(e => e.p === 'LOGIN' && RISK.test(e.name));
 const group = es => { const by = {}; for (const e of es) (by[short(e.f)] ||= []).push(`${e.name.replace(/Async$/, '')}:${e.n}${e.p === 'BASE?' ? '?' : ''}`); return Object.entries(by).map(([k, v]) => `${k} → ${v.slice(0, 14).join(', ')}${v.length > 14 ? ` +${v.length - 14}` : ''}`); };
+
+if (cmd === 'methods' || cmd === 'next') { METHODS.run(cmd, { src, files, classes, methods, eps, chain, protection, short, mask, data: DATA, isRead }); process.exit(0); }
 
 // ---------------------------------------------------------------- secrets
 const PLACE = /<[^>]+>|\{\w+\}|CHANGE_?ME|your[-_ ]|xxx+|\*\*\*|placeholder|example|\$\{|\{\{|%\w+%|__\w+__/i, secret = [];
@@ -341,7 +347,7 @@ const clean = s => String(s).replace(/[\t\r\n]+/g, ' ');
 (async () => {
   const [dep] = await Promise.all([cmd === 'verify' && !flags.has('--deps') ? { rows: [], ran: [], note: 'not re-run (use --deps)' } : depsAudit(), history()]);
   decide(dep);
-  const outArg = argv.find(a => a.startsWith('--out=')); const data = outArg ? path.resolve(outArg.slice(6)) : path.join(ROOT, 'security-reports', 'data');
+  const data = DATA;
 
   const saveEndpoints = () => fs.writeFileSync(path.join(data, 'endpoints.txt'), [...eps].sort((a, b) => a.p.localeCompare(b.p) || a.f.localeCompare(b.f)).map(e => `${e.p}\t${e.cls}.${e.name}\t${e.f}:${e.n}`).join('\n') + '\n');
   if (cmd === 'verify') { // compact: machine-checked controls that are not PASS now, and endpoint totals
@@ -365,9 +371,9 @@ const clean = s => String(s).replace(/[\t\r\n]+/g, ' ');
     }
   }
   fs.mkdirSync(data, { recursive: true });
-  if (!fs.existsSync(stFile) || !prev || prev.done) for (const f of ['before', 'after', 'verdicts', 'after-verdicts', 'manual']) { const p = path.join(data, f + '.tsv'); if (fs.existsSync(p)) { const d = path.join(data, 'history', (prev && prev.date) || 'old'); fs.mkdirSync(d, { recursive: true }); fs.renameSync(p, path.join(d, f + '.tsv')); } }
+  if (!fs.existsSync(stFile) || !prev || prev.done) for (const f of ['before', 'after', 'verdicts', 'after-verdicts', 'manual', 'questions']) { const p = path.join(data, f + '.tsv'); if (fs.existsSync(p)) { const d = path.join(data, 'history', (prev && prev.date) || 'old'); fs.mkdirSync(d, { recursive: true }); fs.renameSync(p, path.join(d, f + '.tsv')); } }
   const judge = [], draft = [];
-  for (const c of CONTROLS) { const v = V[c.id]; if (v) draft.push([c.id, c.en, v.s, v.sev, v.e]); else if (carried[c.id]) { const p = carried[c.id]; draft.push([c.id, c.en, p[2], p[3], p[4], p[5] || '', p[6] || '', p[7] || '', p[8] || '']); } else judge.push(c); }
+  for (const c of CONTROLS) { const v = V[c.id]; if (v) draft.push([c.id, c.en, v.s, v.sev, v.e]); else if (carried[c.id]) { const p = carried[c.id]; draft.push([c.id, c.en, p[2], p[3], p[4], p[5] || '', p[6] || '', p[7] || '', p[8] || '', p[9] || '']); } else judge.push(c); }
   const order = ['access', 'auth', 'money', 'upload', 'input', 'web', 'data']; judge.sort((a, b) => order.indexOf(a.topic) - order.indexOf(b.topic));
   fs.writeFileSync(path.join(data, 'draft.tsv'), draft.map(r => r.map(clean).join('\t')).join('\n') + '\n');
   fs.writeFileSync(path.join(data, 'todo.txt'), judge.map(c => c.id).join('\n') + '\n');

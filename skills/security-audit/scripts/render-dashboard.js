@@ -28,8 +28,9 @@ function readTsv(file, cols) {
 }
 const STATUSES = ['PASS', 'PARTIAL', 'FAIL', 'MANUAL', 'N/A'];
 const norm = r => ({ ...r, Status: (r.Status || '').toUpperCase().replace(/^NA$/, 'N/A'), Severity: r.Severity && r.Severity !== '-' ? r.Severity : '—' });
-const before = readTsv(beforeFile, ['ID', 'Control', 'Status', 'Severity', 'Evidence']).map(norm);
-const after = readTsv(afterFile, ['ID', 'Control', 'Status', 'Severity', 'Evidence']).map(norm);
+const COLS = ['ID', 'Control', 'Status', 'Severity', 'Evidence', 'Impact', 'Fix', 'FixType', 'Batch', 'Confidence', 'Basis'];
+const before = readTsv(beforeFile, COLS).map(norm);
+const after = readTsv(afterFile, COLS).map(norm);
 const manual = readTsv(manualFile, ['Priority', 'Action', 'Finding', 'Owner', 'Where', 'DoneWhen']);
 const bad = [...before, ...after].filter(r => !STATUSES.includes(r.Status));
 if (bad.length) { console.error('Unknown status in rows: ' + bad.map(r => r.ID + '=' + r.Status).join(', ')); process.exit(65); }
@@ -100,6 +101,7 @@ var T = AR ? {
   title:'لوحة تقرير الأمان', before:'قبل', after:'بعد', compliance:'نسبة الالتزام', openCH:'ثغرات Critical + High مفتوحة',
   passed:'معايير متطبقة', manualN:'إجراءات يدوية مطلوبة', dist:'توزيع حالة المعايير', cat:'الالتزام حسب الفئة',
   sev:'الثغرات حسب الخطورة (FAIL + PARTIAL)', changes:'المعايير اللي حالتها اتغيرت', controls:'كل المعايير', manual:'الإجراءات اليدوية (تقرير 3)',
+  basis:'الأساس', B:{tested:'مختبر',read:'الملف اتقرا كامل',lines:'السطور دي بس اتقرت',pattern:'نمط بس'},
   all:'الكل', search:'بحث بالرقم أو الاسم أو الدليل…', id:'الرقم', control:'المعيار', status:'الحالة', severity:'الخطورة', evidence:'الدليل',
   priority:'الأولوية', action:'الإجراء', finding:'الثغرة', owner:'المسؤول', where:'فين / إزاي', done:'يخلص إمتى',
   today:'النهارده', week:'الأسبوع ده', planned:'مخطط', noAfter:'مفيش تقرير "بعد" لسه: الأرقام دي حالة البداية. بعد تنفيذ الإصلاحات وإعادة الفحص هتظهر المقارنة هنا.',
@@ -112,6 +114,7 @@ var T = AR ? {
   title:'Security report dashboard', before:'Before', after:'After', compliance:'Compliance', openCH:'Open Critical + High',
   passed:'Controls passing', manualN:'Manual actions', dist:'Control status distribution', cat:'Compliance by category',
   sev:'Findings by severity (FAIL + PARTIAL)', changes:'Controls whose status changed', controls:'All controls', manual:'Manual actions (report 3)',
+  basis:'Basis', B:{tested:'tested',read:'read in full',lines:'cited lines read',pattern:'pattern only'},
   all:'All', search:'Search ID, name or evidence…', id:'ID', control:'Control', status:'Status', severity:'Severity', evidence:'Evidence',
   priority:'Priority', action:'Action', finding:'Finding', owner:'Owner', where:'Where / how', done:'Done when',
   today:'Today', week:'This week', planned:'Planned', noAfter:'No "after" report yet: these figures are the baseline. After approved fixes are re-checked, the comparison appears here.',
@@ -233,7 +236,7 @@ function renderTable(){ tb.textContent=''; var q=fQ.value.trim().toLowerCase(), 
     if(fSev.value && cur.Severity!==fSev.value && r.Severity!==fSev.value) return;
     if(q && (r.ID+' '+r.Control+' '+r.Evidence+' '+(a?a.Evidence:'')).toLowerCase().indexOf(q)<0) return;
     n++; tb.appendChild(el('tr',{},[el('td',{'class':'id',text:r.ID}),el('td',{text:r.Control}),el('td',{},[badge(r.Status)]),hasAfter?el('td',{},[a?badge(a.Status):el('span',{'class':'empty',text:'—'})]):null,
-      el('td',{},[el('span',{'class':'sev sev-'+cur.Severity,text:cur.Severity})]),el('td',{},[el('div',{'class':'ev',text:(a&&a.Evidence)||r.Evidence})])])); });
+      el('td',{},[el('span',{'class':'sev sev-'+cur.Severity,text:cur.Severity})]),el('td',{},[el('div',{'class':'ev',text:(a&&a.Evidence)||r.Evidence}),cur.Status==='PASS'&&cur.Basis?el('div',{'class':'sub',text:T.basis+': '+T.B[cur.Basis]}):null].filter(Boolean))])); });
   cnt.textContent=n+' '+T.rows; }
 [fStatus,fCat,fSev].forEach(function(x){x.addEventListener('change',renderTable)}); fQ.addEventListener('input',renderTable); renderTable();
 

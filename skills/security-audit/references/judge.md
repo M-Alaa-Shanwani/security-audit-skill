@@ -2,19 +2,31 @@
 
 **PASS needs a named control.** Finish this sentence before writing PASS: "safe because <control> at <file:line> does <what> before <the effect>, on every path that reaches it." These do not count: a well-known library is used; another route is guarded; the check runs after the data was loaded or saved; the check is behind a setting that is off or empty by default; the error branch lets the request through; a safe call next to an unsafe one; "I found no caller". Cannot name it → FAIL, PARTIAL or MANUAL with what is missing.
 
+**Follow a guard to its effect.** Finding the `if` is half the work. For each login, permission or payment guard check: which exact value does the caller really send, and does it match, letter case included (client id, role, scope, header)? Which setting turns it on, and what is its value in production? What happens to a caller who does not match: refused, or simply not checked? Can the same effect be reached by another grant type, client, route or method? A guard on a value that no caller ever sends is dead code: FAIL.
+
 **Argue the other side of each FAIL** for a moment: which guard might you have missed? Internal-only or admin-only lowers the severity; it does not remove the finding.
 
 **Severity.** Critical = no login needed (or any customer) and decisive damage: accounts, money, all customers' data, valid production secrets. High = crosses a real boundary (customer → admin, one customer → another). Medium = needs extra conditions. Low = headers, cookie flags, verbose errors, enumeration alone. "Only if several assumptions hold" is never High.
 
-**Confidence** (last column): `proved` = a test or run showed it, `traced` = input, path, missing control and effect all read in code, `pattern` = scanner match only.
+**Confidence** (last column): `proved` = a test or run showed it, `traced` = input, path, control (or its absence) and effect all read in code, `pattern` = scanner match only.
 
 **Problems already written down** (known issue, FIXME) come first: a test that asserts wrong behaviour in payment, orders or login is usually a real hole.
 
 **Endpoint labels.** OPEN = no attribute and no check seen in the method, its base classes, conventions or the service it calls. `?` = overrides a framework method that may carry its own attribute. IN-METHOD = checks the current user inside. DELEGATED = only calls protected ABP services. LOGIN = any signed-in customer passes, so it is not protection for admin work.
 
+**Methods** (`scan.js next`). For each one ask:
+1. Who may call it, and who should? No permission is normal for storefront reads, login, OTP and signed callbacks. It is not normal when its neighbours need one, when it writes, costs money or lists people.
+2. Is it still used? A method no screen calls is still reachable. Old login, register, reset, test, import and "temp" methods usually miss the newer checks: close it, or `ask` when a mobile app may use it.
+3. Whose record is it? Take the owner from the signed-in user, never from an id, file name or token in the request. A file name or path saved from the request and trusted later as proof of ownership is a hole.
+4. Which request fields end up saved, in a query, in a file path, in a message? Column and sort names passed to dynamic LINQ need an allowlist. Caller text inside an SMS or email link lets an attacker send phishing from your name.
+5. What comes back? Entities, staff names, costs, other people's phone numbers, different answers for known and unknown accounts.
+6. What does it do on error, on repetition, and twice at the same moment?
+
+**Endpoints from packages.** Framework account and identity modules add register, login and password-reset routes that no file in the repository shows. Each one must follow the project's own rules (proved phone or email, limits, lockout) or be switched off.
+
 **Access.** A storefront legitimately has open reads, cart, login/register/OTP and signed gateway callbacks. Findings: open writes/deletes/uploads, open calls that cost money (AI, maps, SMS), by-id reads without an owner filter, open reads that return private or cost data (`Cost`, purchase counters in public product lists). `IsActive`/draft content returned to visitors is a leak too.
 
-**Login.** Look for older parallel paths: a hardened new login next to a legacy one that skips lockout, limits or confirmation is the usual hole. OTP needs CSPRNG, ≥ 6 digits, ≤ 10 min, a wrong-try limit, single use and a send limit. A code generated or compared in the browser is no check. When an old path confirms an email by code, it must also drop a password set before the email was proved. Registering with someone else's unconfirmed email and later merging accounts = takeover.
+**Login.** Look for older parallel paths: a hardened new login next to a legacy one that skips lockout, limits or confirmation is the usual hole. OTP needs CSPRNG, ≥ 6 digits, ≤ 10 min, a wrong-try limit, single use and a send limit. A code generated or compared in the browser is no check. When an old path confirms an email by code, it must also drop a password set before the email was proved. Registering with someone else's unconfirmed email and later merging accounts = takeover. So is linking a customer record to a login only because the email or phone is equal: the address must be proved, and a record that already has an owner must not change hands.
 
 **Money.** Every request field is attacker-controlled. Paid status needs signature + amount + currency from the gateway. VAT, shipping, options and discount must be recomputed. When an unpaid order is reused on a second checkout, its lines must be replaced together with its total; otherwise a buyer keeps expensive items at the price of a cheap cart. `if (used < limit) used++` races; a distributed lock released before the unit of work commits still races.
 
@@ -22,7 +34,7 @@ State the invariant and look for the path that breaks it: value is conserved (li
 
 **Uploads.** Extension taken from the client name (`.aspx`, `.html`, `.svg`) is FAIL; image re-encoding is strong evidence for PASS. ID photos or invoices under `wwwroot` are FAIL for CR-02/FU-02. Check delete and copy paths, not only upload.
 
-**Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Named rate-limit policies protect only endpoints that carry them (`EnableRateLimiting`/`RequireRateLimiting`): check login, OTP and anonymous writes one by one. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor.
+**Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Named rate-limit policies protect only endpoints that carry them (`EnableRateLimiting`/`RequireRateLimiting`): check login, OTP and anonymous writes one by one. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor. Also check who escapes the limiter: signed-in callers on login and code routes, the same path with a trailing slash or other case, and the package login routes.
 
 **Input.** Raw SQL with `SqlParameter` and names from code is PASS. ABP validates DTO attributes automatically; missing lengths on public DTOs is Low/Medium.
 
