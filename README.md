@@ -62,7 +62,7 @@ If a session stops halfway, run `/security-audit` again and it continues.
 | Packages and CI | Known vulnerabilities, unsupported versions, workflow safety |
 | Operations | A list for your team: firewall, backups, key rotation, WAF |
 
-It works best on ABP / ASP.NET Core with Angular. On other stacks more of the judgement comes from Claude reading the code and less from the scanner.
+It works best on ABP, ASP.NET Boilerplate / Zero and ASP.NET Core with Angular. On other stacks more of the judgement comes from Claude reading the code and less from the scanner.
 
 ## What you get
 

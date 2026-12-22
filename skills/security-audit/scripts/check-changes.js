@@ -31,10 +31,10 @@ const RULES = [
   ['JWT-VALIDATION-OFF', 'BLOCK', "\\.cs$", "Validate(Issuer|Audience|Lifetime|IssuerSigningKey)\\s*=\\s*false|RequireHttpsMetadata\\s*=\\s*false", "Token validation disabled. [AU-05]"],
   ['CLIENT-PRICE', 'WARN', "\\.cs$", "input\\.(Total|TotalPrice|Price|UnitPrice|Vat|VAT|Discount|Amount|ShippingCost|IsPaid|PaymentStatus|OrderStatus)\\b", "Money/state value taken from the request. Recompute prices, VAT, discounts and status on the server. [BL-02/BL-03]"],
   ['EMPTY-CATCH', 'WARN', "\\.(cs|ts)$", "catch\\s*(\\([^)]*\\))?\\s*\\{\\s*\\}", "Empty catch. Security checks must fail closed; log and rethrow. [LG-05]"],
-  ['DEFAULT-ADMIN', 'WARN', ".", "1q2w3E\\*|admin@abp\\.io|Admin@123|P@ssw0rd", "Framework default / weak credential. Generate a random password or set it from configuration. [AU-12]"],
+  ['DEFAULT-ADMIN', 'WARN', ".", "1q2w3E\\*|\"123qwe\"|_C421AAEE0D114E9C|admin@abp\\.io|Admin@123|P@ssw0rd", "Framework default / weak credential. Generate a random password or set it from configuration. [AU-12]"],
 ].map(([id, sev, f, l, msg]) => ({ id, sev, f: new RegExp(f), l: new RegExp(l), msg }));
 const SECRET_FILE = /\.(pfx|p12|pem|key|bak)$|(^|\/)\.env(\.(?!example|sample)|$)|firebase[\w-]*adminsdk.*\.json$|service[-_]?account.*\.json$|appsettings\.secrets\.json$/i;
-const PROTECTION = /\[Authorize|\[\w+Only\b|DisableAuditing|RequestSizeLimit|EnableRateLimiting|UseRateLimiter|UseAuthorization|UseAuthentication|VerifySignature|FixedTimeEquals|AccessFailedAsync|ValidateAntiForgery|RemoteService\(false\)|CheckPolicyAsync|GetFileName\(|UseHsts|RequireAuthenticatedUser/;
+const PROTECTION = /\[(Abp(Mvc|Api)?)?Authorize|\[\w+Only\b|DisableAuditing|RequestSizeLimit|EnableRateLimiting|UseRateLimiter|UseAuthorization|UseAuthentication|VerifySignature|FixedTimeEquals|AccessFailedAsync|ValidateAntiForgery|RemoteService\(false\)|CheckPolicyAsync|GetFileName\(|UseHsts|RequireAuthenticatedUser/;
 const SKIP = /(^|\/)(node_modules|bin|obj|dist|\.angular|\.git|libs|security-reports|\.security)\/|\.min\.(js|css)$|(package-lock\.json|yarn\.lock)$|\.(md|txt|svg|png|jpg|webp|lock)$/;
 
 function check(root, mode, arg) {
@@ -51,7 +51,7 @@ function check(root, mode, arg) {
     if (SKIP.test(f) || l.length > 4000) continue; const ign = (l.match(/security-ignore:\s*([A-Z-]+|\*)/) || [])[1];
     if (/^\s*(\/\/|\*)/.test(l) && !/(Password|Pwd)=|sk-|AKIA|AIza|PRIVATE KEY/.test(l)) continue;
     for (const r of RULES) if (r.f.test(f) && r.l.test(l) && ign !== r.id && ign !== '*' && !ok(r.id, f)) out.push({ sev: r.sev, at: f + ':' + n, id: r.id, msg: r.msg });
-    if (/\.cs$/.test(f) && /\bpublic\b.*\bclass \w+(AppService|Controller)\b/.test(l) && !/abstract/.test(l) && !ok('CLASS-NO-AUTH', f) && !/(\[|\.)Authorize[\](]|AllowAnonymous|RemoteService\((false|IsEnabled *= *false)\)|IntegrationService/.test(full(f).slice(Math.max(0, n - 9), n).join('\n'))) out.push({ sev: 'WARN', at: f + ':' + n, id: 'CLASS-NO-AUTH', msg: 'New service/controller without [Authorize(Permission)]: ABP/ASP.NET exposes it to anonymous users. Add a permission, or [RemoteService(false)] if it is internal. [AC-01]' });
+    if (/\.cs$/.test(f) && /\bpublic\b.*\bclass \w+(AppService|Controller)\b/.test(l) && !/abstract/.test(l) && !ok('CLASS-NO-AUTH', f) && !/(\[|\.)(Abp(Mvc|Api)?)?Authorize[\](]|AllowAnonymous|RemoteService\((false|IsEnabled *= *false)\)|IntegrationService/.test(full(f).slice(Math.max(0, n - 9), n).join('\n'))) out.push({ sev: 'WARN', at: f + ':' + n, id: 'CLASS-NO-AUTH', msg: 'New service/controller without [Authorize(Permission)]: ABP/ASP.NET exposes it to anonymous users. Add a permission, or [RemoteService(false)] if it is internal. [AC-01]' });
   }
   // a deleted protection is a finding with no new code attached to it
   for (const [f, n, l] of removed) { const m = l.match(PROTECTION); if (!m || SKIP.test(f) || /^(\/\/|\*)/.test(l) || ok('CONTROL-REMOVED', f)) continue; const count = a => a.filter(x => x[0] === f && x[2].includes(m[0])).length; if (count(removed) > count(added)) out.push({ sev: 'WARN', at: f + ':' + n, id: 'CONTROL-REMOVED', msg: `A protection was removed near this line (${m[0]}). Confirm something else enforces it. [AC-01]` }); }

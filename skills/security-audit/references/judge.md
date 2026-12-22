@@ -20,6 +20,8 @@ Drop a finding only because of a protection you found and read, never because "t
 
 **Confidence** (last column): `proved` = a test or run showed it, `traced` = input, path, control (or its absence) and effect all read in code, `pattern` = scanner match only.
 
+**Search by what the code does, not by its name.** "No match for `Refund`" is not "no refund". Before N/A or "not found", look once more for the action itself: who sends a code, gives out a token, writes a balance, builds a file path, switches tenant, reads a key from the settings. Endpoints also hide in Razor page handlers, minimal APIs, hubs and controllers without the usual suffix.
+
 **Problems already written down** (known issue, FIXME) come first: a test that asserts wrong behaviour in payment, orders or login is usually a real hole.
 
 **Endpoint labels.** OPEN = no attribute and no check seen in the method, its base classes, conventions or the service it calls. `?` = overrides a framework method that may carry its own attribute. IN-METHOD = checks the current user inside. DELEGATED = only calls protected ABP services. LOGIN = any signed-in customer passes, so it is not protection for admin work.
@@ -38,6 +40,8 @@ Drop a finding only because of a protection you found and read, never because "t
 
 **Login.** Look for older parallel paths: a hardened new login next to a legacy one that skips lockout, limits or confirmation is the usual hole. OTP needs CSPRNG, ≥ 6 digits, ≤ 10 min, a wrong-try limit, single use and a send limit. A code generated or compared in the browser is no check. When an old path confirms an email by code, it must also drop a password set before the email was proved. Registering with someone else's unconfirmed email and later merging accounts = takeover. So is linking a customer record to a login only because the email or phone is equal: the address must be proved, and a record that already has an owner must not change hands.
 
+A login in two steps breaks at the seam. Ask: (1) Where does step two take the user from? Only from something the server signed or stored in step one, never a name, id or phone in the request. (2) Can the token endpoint still be called with the password alone? A code checked by the browser, or by a route that only answers "correct", protects nothing: the server must remember the verified code and use it up when it issues the token. (3) Does every path that signs in after a code (`SignInAsync`, own tokens) refuse deleted, inactive and locked accounts? `PasswordSignInAsync` does that, the others do not. (4) Is there a counter per account besides the one per address, does it survive another tenant header, and do 50 requests at once get past it? In-memory counters start again at each restart and count per server. (5) Can the code come back in an answer, perhaps through a "test gateway" setting that somebody may change?
+
 **Money.** Every request field is attacker-controlled. Paid status needs signature + amount + currency from the gateway. VAT, shipping, options and discount must be recomputed. When an unpaid order is reused on a second checkout, its lines must be replaced together with its total; otherwise a buyer keeps expensive items at the price of a cheap cart. `if (used < limit) used++` races; a distributed lock released before the unit of work commits still races.
 
 State the invariant and look for the path that breaks it: value is conserved (lines = total = amount paid), a token or coupon is used once, a counter never drops below zero, a status only moves forward. Try each step skipped, repeated, reordered, and with the cart or price changed in between. Check every writer of the same balance, stock or status, including refunds, retries and jobs.
@@ -46,6 +50,7 @@ State the invariant and look for the path that breaks it: value is conserved (li
 - *SignalR / WebSocket:* is the hub itself protected, and each method that joins a group? A client that names its own group or user id listens to others.
 - *OpenIddict / OAuth:* exact redirect addresses, PKCE for apps and SPAs, no password grant for clients that do not need it, refresh tokens that end after a password change, scopes checked by the API and not only issued.
 - *Payment callbacks:* signature over the raw body, compared in constant time; the same event twice; an event for another order, amount or currency; the browser's return page never marks an order as paid.
+- *Payment key in an app or page:* a client that talks to the gateway with the server's key gives that key to everybody who has the client. The server creates the payment session and hands out only that.
 - *AI features:* text from customers or documents can steer the model. What it can call or read must be limited to what that customer may do; its answer is untrusted when shown as HTML or put into a query; a spending limit per user.
 - *Multi-tenant:* tenant taken from the login, never from the request; caches, files, jobs and exports carry the tenant too.
 - *Firebase, storage buckets, maps keys:* the rules decide, not the key. Rules that are not in the repository → MANUAL.

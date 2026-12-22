@@ -13,6 +13,8 @@ Build the plan only from secrets actually found. For each: **what**, **where to 
 7. **Purge history** after rotation: `git filter-repo --path <file> --invert-paths` or BFG, force-push, ask all collaborators to re-clone, delete forks/caches you control. Secret-scanning alerts on GitHub can be resolved only after rotation.
 8. **Prevent recurrence:** secrets from environment variables / secret store (Azure Key Vault, AWS Secrets Manager, Windows DPAPI-protected file, `dotnet user-secrets` in dev), `.gitignore` for `appsettings.*.local.json`, `.env*`, `*.pfx`, `*.pem`; enable GitHub secret scanning + push protection; pre-commit hook (gitleaks).
 
+**A route that still hands out the secret comes first.** If an endpoint, a visible setting or a readable file gives the value away, deploy that fix before you rotate, or switch the route off; otherwise the new value leaks the same way. Then: new value at the provider → into the configuration → check that the old one is refused → remove it from the source.
+
 ## Where to revoke
 
 | Secret type | Revoke / rotate at | Breaks |

@@ -2,6 +2,18 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.4.0] - 2026-12-22
+
+### Added
+- ASP.NET Boilerplate / ASP.NET Zero: `[AbpAuthorize]`, CRUD permissions, template signing key, default password, own notes and queries. Before, its protected methods were listed as open.
+- `references/abp.md`: traps of ABP and Boilerplate, such as role names that count in another tenant, default roles, platform settings and default admin accounts.
+- Secret settings that the framework sends to every visitor, and secrets that are the default value of a setting. `live` checks the running application for them too.
+- Methods that `CrudAppService` adds without a permission, methods that write platform-wide settings, and visitor addresses taken from a header anyone can send.
+- Questions for logins in two steps, payment keys inside apps, and searching by behaviour instead of names. A template for data changes that the owner runs.
+
+### Fixed
+- `[RemoteService(false)]` on a method or a controller was treated as closed, and suggested as a fix. In ABP the method still answers on its default route. Such methods are now listed as reachable, with a fix that closes them.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added

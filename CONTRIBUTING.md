@@ -2,7 +2,7 @@
 
 1. Install Node.js 22+ and git, then fork and clone the repository.
 2. Make the change and add a test for it in `tests/`.
-3. Run `node --test tests/skill.test.mjs tests/live.test.mjs`.
+3. Run `node --test tests/skill.test.mjs tests/live.test.mjs tests/frameworks.test.mjs`.
 
 ## Layout
 - `skills/security-audit/SKILL.md`: the workflow Claude follows.

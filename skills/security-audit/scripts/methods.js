@@ -30,9 +30,11 @@ const LEGEND = {
   'FAIL-OPEN': 'an error is swallowed and the request goes on',
   'ERROR-OUT': 'returns the internal error text',
   'NO-FILTER': 'turns off a data filter or switches tenant',
+  'NOT-HIDDEN': '[RemoteService(false)] is meant to close it, but another route still runs it (abp.md)',
+  'SHARED-SETTING': 'writes a setting that counts for the whole platform, not only for the caller',
   'RACE': 'checks a counter/stock/balance, then writes it',
 };
-const WEIGHT = { SIBLING: 5, TWIN: 6, 'COMMENTED-AUTH': 6, 'WEAK-PERM': 6, 'BY-ID': 5, 'CALLER-ID': 5, 'CLIENT-VALUE': 5, WRITES: 3, 'GET-WRITES': 2, 'SENSITIVE-OUT': 4, UNUSED: 2, COSTS: 3, FILES: 3, 'FAIL-OPEN': 2, 'ERROR-OUT': 1, 'NO-FILTER': 3, RACE: 2 };
+const WEIGHT = { SIBLING: 5, TWIN: 6, 'COMMENTED-AUTH': 6, 'WEAK-PERM': 6, 'BY-ID': 5, 'CALLER-ID': 5, 'CLIENT-VALUE': 5, WRITES: 3, 'GET-WRITES': 2, 'SENSITIVE-OUT': 4, UNUSED: 2, COSTS: 3, FILES: 3, 'FAIL-OPEN': 2, 'ERROR-OUT': 1, 'NO-FILTER': 3, 'NOT-HIDDEN': 5, 'SHARED-SETTING': 6, RACE: 2 };
 const BASE = { OPEN: 10, PUBLIC: 9, 'BASE?': 9, LOGIN: 7, 'IN-METHOD': 6, FALLBACK: 6, 'CRUD-POLICY': 4, DELEGATED: 4, CONVENTION: 3, PERMISSION: 0 };
 const RANK = { OPEN: 0, PUBLIC: 0, 'BASE?': 0, LOGIN: 1, FALLBACK: 1, 'IN-METHOD': 1, DELEGATED: 1, 'CRUD-POLICY': 2, CONVENTION: 2, PERMISSION: 2 };
 const CORE = /(^|\/)(?!I[A-Z])\w*(Connect|Token|Auth(?!or\b)|Login|SignIn|Account|Otp|Password|Payment|Gateway|Webhook|Callback|Checkout|Cart|Coupon|Wallet|Refund|Payout|Upload|FileStorage|Middleware|HostModule|Startup|Program|ModelConvention|Proof|Signature|Encrypt|Order(?:Manager|AppService|Controller))\w*\.(cs|ts|js|py|php|java)$/i;
@@ -85,8 +87,8 @@ function run(cmd, x) {
   const reach = m => { const seen = new Set([m]); let q = [m]; for (let d = 0; d < 3; d++) { q = q.flatMap(calls).filter(t => !seen.has(t) && seen.add(t)); } seen.delete(m); return [...seen]; };
 
   // ---------------------------------------------------------------- entry points
-  const list = [], add = (e, o) => list.push({ ...o, p: e.p, kind: e.kind, attrs: e.attrs || '', name: e.name, cls: e.cls });
-  for (const e of eps) add(e, at[e.f + ':' + e.n] || { f: e.f, n: e.n, e: e.n + e.body.split('\n').length - 2, body: e.body, ret: '' });
+  const list = [], add = (e, o) => list.push({ ...o, p: e.p, shown: e.shown, kind: e.kind, attrs: e.attrs || '', name: e.name, cls: e.cls });
+  for (const e of eps) add(e, !e.inherited && at[e.f + ':' + e.n] || { f: e.f, n: e.n, e: e.n + e.body.split('\n').length - 2, body: e.body, ret: '' });
   for (const m of methods) { const ch = chain(m.cls); const kind = ch.some(b => /^(Hub|AbpHub)$/.test(b)) ? 'hub' : ch.some(b => /PageModel$/.test(b)) && /^On(Get|Post|Put|Delete)/.test(m.name) ? 'page' : ''; if (kind && !eps.some(e => e.f === m.f && e.n === m.n)) { const p = protection(m); if (p !== 'HIDDEN') add({ ...m, kind, p }, at[m.f + ':' + m.n] || { f: m.f, n: m.n, e: m.n + 20, body: m.body, ret: '' }); } }
   const ROUTE = [/\.\s*Map(Get|Post|Put|Delete|Patch|Hub<\w+>)\s*\(\s*["'$]([^"']*)/, /\b(?:app|router|api|server|fastify)\s*\.\s*(get|post|put|delete|patch|all)\s*\(\s*['"`]([^'"`]*)/, /^\s*@(?:\w+\.)?(get|post|put|delete|patch|Get|Post|Put|Delete|Patch|(?:Get|Post|Put|Delete|Patch|Request)Mapping)\s*\(\s*['"]?([^'")]*)/, /Route::(get|post|put|delete|patch|any)\s*\(\s*['"]([^'"]*)/];
   for (const z of src) {
@@ -102,7 +104,7 @@ function run(cmd, x) {
   // ---------------------------------------------------------------- signals
   const words = new Set(); for (const z of files) if (!z.test && /\.(ts|tsx|js|jsx|vue|html|liquid|cshtml|razor|dart)$/.test(z.f) && !/\/proxy\//.test(z.f)) for (const w of z.text.match(/[A-Za-z][\w-]{2,}/g) || []) words.add(w.toLowerCase());
   const hasFront = words.size > 200, used = m => { const n = plain(m.name), noVerb = n.replace(/^(Get|Post|Put|Create|Update|Delete)(?=[A-Z])/, ''), r = [...m.attrs.matchAll(/"([^"]+)"/g)].flatMap(q => q[1].split('/')).filter(q => /^[\w-]{3,}$/.test(q)); return [n, kebab(n), noVerb, kebab(noVerb), ...r].some(w => words.has(w.toLowerCase())); };
-  const WRITE = /\.(Insert|Update|Delete|HardDelete|Remove)(Many|Direct|ByIds?)?Async\s*\(|SaveChanges(Async)?\s*\(|Execute(Update|Delete|Sql\w*)(Async)?\s*\(|\b(insert|update|delete|save|destroy)(One|Many)?\s*\(.*\breq\./, USER = /CurrentUser\b|GetUserId\s*\(|User\.(Identity|Find|Claims)|req\.user|request\.user|_currentUser/;
+  const WRITE = /\.(Insert|Update|Delete|HardDelete|Remove)(Many|Direct|ByIds?)?Async\s*\(|SaveChanges(Async)?\s*\(|Execute(Update|Delete|Sql\w*)(Async)?\s*\(|\b(insert|update|delete|save|destroy)(One|Many)?\s*\(.*\breq\./, USER = /CurrentUser\b|GetUserId\s*\(|User\.(Identity|Find|Claims)|req\.user|request\.user|_currentUser|AbpSession\b/;
   const SENS = /\b(Password\w*|\w*Secret\w*|\w*Token|Otp\w*|VerificationCode|SecurityStamp|Cost\w*|PurchasePrice|NationalId|I[dD](?:Image|Photo|Number|Card)\w*|Iban|CardNumber|PhoneNumber|Mobile\w*|Email\w*|BirthDate)\s*\{\s*get/g;
   const typeText = {}; for (const z of files) if (/\.cs$/.test(z.f) && !z.test) for (const m of z.text.matchAll(/\b(?:class|record)\s+(\w+)/g)) typeText[m[1]] ||= { t: z.text.slice(m.index, m.index + 6000).split(/\n\s*(?:public|internal)\s+(?:\w+\s+)*class\s/)[0], f: z.f };
   const outFields = ret => { const s = new Set(), done = new Set(); let q = ret.match(/[A-Z]\w+/g) || []; for (let d = 0; d < 3; d++) { const nx = []; for (const t of q) { if (done.has(t) || !typeText[t]) continue; done.add(t); for (const m of typeText[t].t.matchAll(SENS)) s.add(m[1]); nx.push(...[...typeText[t].t.matchAll(/public\s+(?:virtual\s+)?(?:List|IList|ICollection|IEnumerable|PagedResultDto)?<?\s*([A-Z]\w+Dto)\b/g)].map(m => m[1]), ...((typeText[t].t.match(/^(?:class|record)\s+\w+[^{]*:\s*([^{]+)/) || [])[1] || '').match(/[A-Z]\w+/g) || []); } q = nx; } return [...s]; };
@@ -127,6 +129,7 @@ function run(cmd, x) {
     on('FILES', /File\.(Write|Delete|Copy|Move|Open|Create|ReadAll)|Path\.Combine|IFormFile|IRemoteStreamContent|SaveAsync\(.*[Ss]tream/.test(m.body));
     on('FAIL-OPEN', /catch\s*(\([^)]*\))?\s*\{\s*(\/\/[^\n]*\s*)?(\}|return\s+(true|Ok\(|input|result))/.test(near));
     on('ERROR-OUT', /(return|Json|Ok|BadRequest|Content|StatusCode)[^;]*\b(ex|e|exception)\.(Message|ToString|StackTrace)/.test(m.body));
+    on('NOT-HIDDEN', m.shown && weak); on('SHARED-SETTING', weak && /SetGlobalAsync\s*\(|ChangeSettingForApplicationAsync\s*\(/.test(all));
     on('NO-FILTER', /IgnoreQueryFilters|DataFilter\.Disable|CurrentTenant\.Change\(\s*(input|tenantId|request)/.test(near));
     on('RACE', writes && /if\s*\([^)]*\b\w*(Stock|Quantity|Balance|Used|UsageCount|Limit)\w*\s*[<>]/.test(near));
   }
@@ -144,6 +147,8 @@ function run(cmd, x) {
     const h = { f: z.f, n: i + 1 };
     if (/^\s*\/\/+\s*\[.*(Authorize|ValidateAntiForgery|EnableRateLimiting)/.test(l)) lead('commented-out protection', h, l.trim().slice(0, 90));
     if (/^\s*(\/\/|\*)/.test(l)) return;
+    if (/Headers\s*(\[|\.TryGetValue\(|\.Get\w*\()\s*"(X-Forwarded-For|X-Real-IP|CF-Connecting-IP|True-Client-IP)"/i.test(l)) lead('visitor address taken from a header', h, 'anyone can send this header: is it read only when the connection comes from the known proxy? A limit or log keyed on it is worth nothing otherwise');
+    if (/Known(Networks|Proxies|IPNetworks)\.Clear\(/.test(l) && !/Known(Networks|Proxies|IPNetworks)\.Add\(/.test(z.text)) lead('visitor address taken from a header', h, 'the list of trusted proxies is emptied and never filled: every sender is believed');
     if (/\bif\s*\(\s*(true|false)\s*\)|\|\|\s*true\b|&&\s*false\b/.test(l)) lead('condition is constant', h, l.trim().slice(0, 90));
     if (!/IgnoreCase|ToLower|ToUpper/.test(l)) for (const m of l.matchAll(/(?:==|!=|\bEquals\s*\([^"]*|\bcase|\bis)\s*"([A-Za-z][\w.\-]{3,40})"/g)) { const s = spell[m[1].toLowerCase()] || {}, mine = s[m[1]] || { front: 0 }, other = Object.entries(s).filter(([k, v]) => k !== m[1] && v.front); if (!mine.front && other.length && !/ToLower|ToUpper/.test(z.lines.slice(Math.max(0, i - 6), i).join())) lead('compares with a spelling nobody sends', h, `code expects "${m[1]}", ${short(other[0][1].where)} has "${other[0][0]}"`); }
     for (const m of l.matchAll(/(?:GetValue(?:<[^>]+>)?\(|onfiguration\[|GetSection\()\s*"((?:\w+:)+\w+)"/g)) { const k = m[1].toLowerCase(); if (seenKey.has(k) || !/secur|auth|requir|enabl|disabl|verif|valid|secret|harden|mfa|captcha|turnstile|limit|allow/i.test(m[1])) continue; seenKey.add(k); const v = cfg[k], none = !(k in cfg) && !Object.keys(cfg).some(q => q.startsWith(k + ':')); if (none || v === false || v === '' || v === null) lead('protection depends on a setting', h, `${m[1]} is ${none ? 'not in appsettings (which default applies?)' : v === false ? 'false' : 'empty'}`); }

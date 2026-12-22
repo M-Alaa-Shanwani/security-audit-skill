@@ -75,3 +75,40 @@ GROUP BY ClientIpAddress ORDER BY Requests DESC;
 ```
 
 Note: Parameters text may contain customer data and secrets; the DBA should export only the columns needed and keep exports access-controlled.
+
+```sql
+-- 11. Who calls one route (before closing it). Successful GETs are usually not logged, so "nobody" is not proof
+SELECT LEFT(BrowserInfo, 60) Client, HttpMethod, HttpStatusCode, COUNT(*) Hits, MAX(ExecutionTime) LastSeen,
+       CASE WHEN UserId IS NULL THEN 'visitor' WHEN TenantId IS NULL THEN 'platform' ELSE 'tenant' END Who
+FROM AbpAuditLogs WHERE ExecutionTime BETWEEN @From AND @To AND Url LIKE '%/api/app/xxx/yyy%'
+GROUP BY LEFT(BrowserInfo, 60), HttpMethod, HttpStatusCode, CASE WHEN UserId IS NULL THEN 'visitor' WHEN TenantId IS NULL THEN 'platform' ELSE 'tenant' END;
+
+-- 12. Changes made inside a tenant by a user of another tenant (customers shopping elsewhere appear too: look at admin routes)
+SELECT TOP 200 l.ExecutionTime, u.UserName, u.TenantId UserTenant, l.TenantId RequestTenant, l.HttpMethod, l.Url
+FROM AbpAuditLogs l JOIN AbpUsers u ON u.Id = l.UserId
+WHERE l.ExecutionTime BETWEEN @From AND @To AND l.HttpMethod <> 'GET' AND l.HttpStatusCode < 400
+  AND u.TenantId IS NOT NULL AND (l.TenantId IS NULL OR l.TenantId <> u.TenantId) ORDER BY l.ExecutionTime DESC;
+
+-- 13. Roles that every new account receives, and how many permissions they carry
+SELECT r.TenantId, r.Name, COUNT(*) Grants FROM AbpRoles r
+JOIN AbpPermissionGrants g ON g.ProviderName = 'R' AND g.ProviderKey = r.Name AND (g.TenantId = r.TenantId OR (g.TenantId IS NULL AND r.TenantId IS NULL))
+WHERE r.IsDefault = 1 GROUP BY r.TenantId, r.Name ORDER BY Grants DESC;
+
+-- 14. Admins whose account never locks after wrong passwords
+SELECT u.TenantId, u.UserName, u.IsActive FROM AbpUsers u JOIN AbpUserRoles ur ON ur.UserId = u.Id JOIN AbpRoles r ON r.Id = ur.RoleId
+WHERE r.NormalizedName = 'ADMIN' AND u.LockoutEnabled = 0 AND u.IsDeleted = 0;
+```
+
+**ASP.NET Boilerplate / Zero:** `AbpAuditLogs` has `ServiceName`, `MethodName` and `Exception` (NULL = success) instead of `Url`, `HttpMethod` and `HttpStatusCode`; logins are in `AbpUserLoginAttempts` (`Result = 1` = success); the lockout column is `IsLockoutEnabled`; grants are in `AbpPermissions` (`RoleId`, `IsGranted`).
+
+## Template for a change (written here, run by the owner)
+```sql
+SELECT Id FROM T WHERE <condition>;                         -- 1. preview: note the number of rows
+IF SCHEMA_ID('sec_bak') IS NULL EXEC('CREATE SCHEMA sec_bak');
+SELECT * INTO sec_bak.T_yyyymmdd FROM T WHERE <condition>;  -- 2. copy
+DECLARE @expected int = 0, @n int;                          -- 3. fill in the number from step 1
+BEGIN TRAN;
+  UPDATE T SET <change> WHERE <condition>; SET @n = @@ROWCOUNT;
+IF @n = @expected COMMIT; ELSE BEGIN ROLLBACK; RAISERROR('Expected %d rows, got %d. Nothing changed.', 16, 1, @expected, @n); END
+-- 4. run step 1 again: 0 rows.  5. undo: from sec_bak.T_yyyymmdd.  6. permissions or settings changed: restart the application (cache)
+```

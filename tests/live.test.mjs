@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const skill = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'security-audit');
 const node = (script, args, env = {}) => new Promise(done => { const p = spawn(process.execPath, [path.join(skill, 'scripts', script), ...args], { env: { ...process.env, ...env } }); let out = ''; p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d); p.on('close', code => done({ code, out })); });
-const A = 'token-' + 'a'.repeat(20), B = 'token-' + 'b'.repeat(20), GUID = '11111111-1111-4111-8111-111111111111';
+const A = 'token-' + 'a'.repeat(20), B = 'token-' + 'b'.repeat(20), GUID = '11111111-1111-4111-8111-111111111111', SETTING = 'setting-' + 'c'.repeat(20);
 let root, server, url, seen = [], tries = 0;
 const data = f => path.join(root, 'security-reports/data', f);
 const json = { requestBody: { required: true, content: { 'application/json': {} } } };
@@ -26,6 +26,7 @@ before(async () => {
     const who = q.headers.authorization, p = q.url.split('?')[0]; seen.push(`${q.method} ${q.url}`);
     const say = (s, t = '{}', h = {}) => { r.writeHead(s, h); r.end(t); };
     if (p === '/swagger/v1/swagger.json') return say(200, JSON.stringify(spec));
+    if (p === '/api/abp/application-configuration') return say(200, JSON.stringify({ setting: { values: { 'Shop.CourierApiKey': SETTING, 'Shop.Color': 'blue', 'Shop.CaptchaSiteKey': 'public-one', 'Abp.Identity.Password.RequiredLength': '6' } } }));
     if (p === '/login') return say(++tries > 8 ? 429 : 400);
     if (p === '/api/books' && q.method === 'GET') return say(200, '[]', { 'Access-Control-Allow-Origin': q.headers.origin || '*', 'Access-Control-Allow-Credentials': 'true' });
     if (p === '/api/open-write') return say(415);
@@ -64,7 +65,8 @@ test('finds what is open, what a customer can reach and whose records leak', asy
   assert.match(t, /^customer\tGET \/api\/admin\/users\t200/m); assert.doesNotMatch(t, /^customer\tGET \/api\/admin\/report/m);
   assert.match(t, new RegExp(`^other-owner\\tGET /api/orders/${GUID}\\t200`, 'm')); assert.doesNotMatch(t, /^other-owner\tGET \/api\/orders\/mine/m);
   assert.match(t, /^error-detail\tGET \/api\/crash/m); assert.match(t, /^cors\t/m); assert.match(t, /^login-limit\t.*\t429\t.*9/m);
-  for (const s of [A, B]) assert.ok(!t.includes(s) && !r.out.includes(s));
+  assert.match(t, /^secret-setting\tGET \/api\/abp\/application-configuration\t200\t.*Shop\.CourierApiKey \(28/m); assert.doesNotMatch(t, /Shop\.Color|SiteKey|RequiredLength/);
+  for (const s of [A, B, SETTING]) assert.ok(!t.includes(s) && !r.out.includes(s));
 });
 
 test('sends nothing that could change data', () => {

@@ -24,7 +24,7 @@ Format per control: requirement → how to check → PASS when.
 - Check: endpoints bind directly to database entities, or DTOs containing sensitive fields.
 - PASS when: dedicated input DTOs with only allowed fields are used.
 
-**AC-05 Multi-tenant isolation** (if multi-tenant). Every query is filtered by tenant from the token, never from client input.
+**AC-05 Multi-tenant isolation** (if multi-tenant). Every query is filtered by tenant from the token, never from client input. Permissions of a role count only in the user's own tenant: a tenant header sent by a signed-in user must not change them ([abp.md](abp.md)).
 - PASS when: global query filter or enforced tenant scoping exists.
 
 **AC-06 CORS is restrictive.** Allowed origins are an explicit list; no wildcard with credentials; no reflecting the Origin header.
@@ -35,6 +35,7 @@ Format per control: requirement → how to check → PASS when.
 
 **AC-08 No maintenance, test, or integration operations exposed as API.** One-off and internal operations — backfills, regenerators, "Ensure…ForAll…", seeders, migrations, `test-*`/`*Test*` endpoints, wrappers around hosting panels (Plesk, cPanel, DNS), encryption helpers, AI/LLM proxies — are not reachable from the internet, or require host-admin permission.
 - Check: list endpoint/service names containing `Test|Debug|Backfill|Regenerat|Ensure|Seed|Migrat|Fix|Sync|Plesk|Cli|Command|Encrypt|Decrypt|Internal|Admin`. Each must be host-admin only, or not exposed.
+- Methods that are only *marked* internal (`[RemoteService(false)]`) count as exposed until a request to their default route answers 404.
 - PASS when: none are anonymous or tenant-level accessible. Any anonymous one = Critical.
 
 **AC-09 Full anonymous-endpoint inventory.** Produce the complete list of endpoints reachable without login (from code: controllers, minimal APIs, auto-exposed services, hubs) and justify each. This list is an appendix of the report.
@@ -81,6 +82,8 @@ Format per control: requirement → how to check → PASS when.
 **AU-14 Login identifiers.** Login endpoints accept only the intended identifier (email/phone/username) — not internal user IDs or other alternate lookups that make enumeration easier.
 
 **AU-15 Step-up for sensitive changes.** Changing password, email, phone, payout/bank details, payment-gateway settings, or permissions requires re-authentication (current password/OTP) and notifies the owner.
+
+**AU-10, second part.** The code is enforced by whatever issues the token or cookie: the token endpoint refuses a password alone for accounts that need a code, and the second step knows the user from the first one, not from the request.
 
 **AU-11 Token lifetimes.** Access tokens ≤ 1 hour (8+ hours = PARTIAL), refresh tokens rotate and are revocable; long-lived refresh tokens (30+ days) only for mobile with rotation.
 
@@ -129,7 +132,7 @@ Format per control: requirement → how to check → PASS when.
 **XS-03 Content Security Policy.** A CSP header is sent without `unsafe-inline` / `unsafe-eval` for scripts (Angular production builds support this; nonces/hashes allowed).
 - PASS when: strict CSP present. CSP with `unsafe-inline` scripts = PARTIAL.
 
-**XS-04 No secrets in frontend.** Frontend bundles/environment files contain no API secret keys, DB strings, private keys. Public keys (Maps key restricted by referrer, public Stripe key) are allowed.
+**XS-04 No secrets in frontend.** Frontend bundles/environment files contain no API secret keys, DB strings, private keys. Public keys (Maps key restricted by referrer, public Stripe key) are allowed. Settings that the framework sends to every visitor count as frontend.
 
 **XS-05 Third-party scripts.** CDN scripts use Subresource Integrity (`integrity=`) or are self-hosted.
 

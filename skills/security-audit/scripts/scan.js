@@ -85,9 +85,10 @@ const has = re => files.some(x => re.test(x.f));
 const csproj = files.filter(x => /\.csproj$/.test(x.f) && !x.test);
 const tfms = [...new Set(files.filter(x => /\.(csproj|props)$/.test(x.f)).flatMap(x => [...x.text.matchAll(/<TargetFrameworks?>([^<]+)</g)].flatMap(m => m[1].split(';'))))].filter(t => /^net\d+\.\d/.test(t));
 const abp = (files.filter(x => /\.(csproj|props)$/.test(x.f)).map(x => x.text.match(/Volo\.Abp[\w.]*" Version="([\d.]+)/)).find(Boolean) || [])[1] || (src.some(x => /using Volo\.Abp/.test(x.text)) ? '?' : '');
+const boiler = (files.filter(x => /\.(csproj|props)$/.test(x.f)).map(x => x.text.match(/"Abp(?:\.(?:AspNetCore|ZeroCore|Zero|AspNetZeroCore|Web)[\w.]*)?" Version="([\d.]+)/)).find(Boolean) || [])[1] || ''; // ASP.NET Boilerplate / ASP.NET Zero, the older framework
 const pkgs = files.filter(x => /(^|\/)package\.json$/.test(x.f)).map(x => { try { const j = JSON.parse(x.text); return { dir: path.posix.dirname(x.f), deps: { ...j.dependencies, ...j.devDependencies } }; } catch { return null; } }).filter(Boolean);
 const ngApps = pkgs.filter(p => p.deps['@angular/core']);
-const stack = [tfms.join('/'), abp && 'ABP ' + abp, ...ngApps.map(p => `Angular ${p.deps['@angular/core']} (${p.dir})`), !csproj.length && pkgs.length && !ngApps.length && 'Node/JS'].filter(Boolean).join(', ') || 'unknown';
+const stack = [tfms.join('/'), abp && 'ABP ' + abp, boiler && 'ASP.NET Boilerplate ' + boiler, ...ngApps.map(p => `Angular ${p.deps['@angular/core']} (${p.dir})`), !csproj.length && pkgs.length && !ngApps.length && 'Node/JS'].filter(Boolean).join(', ') || 'unknown';
 const head = git('rev-parse', '--short', 'HEAD').trim(), branch = git('branch', '--show-current').trim();
 const dirty = git('status', '--short').split('\n').filter(l => l && !/security-reports|\.claude\//.test(l)).length;
 
@@ -106,7 +107,7 @@ for (const x of src) {
     if (c) {
       const decl = x.lines.slice(i, i + 8).join(' ').split('{')[0], after = decl.replace(/\([^)]*\)/, '').split(/:(?!:)/)[1] || '', bases = after.split(/,(?![^<]*>)/).map(b => b.replace(/<.*/, '').trim().split('.').pop()).filter(Boolean);
       const k = classes[c[2]] ||= { name: c[2], attrs: '', bases: [], files: new Set(), policies: false, text: '' };
-      k.attrs += attrs + l; k.bases.push(...bases); k.files.add(x.f); k.pub ||= c[1] === 'public'; k.abstract ||= /\babstract\b/.test(l); k.text += x.text; if (/\w*PolicyName\s*=/.test(x.text)) k.policies = true;
+      k.attrs += attrs + l; k.bases.push(...bases); k.files.add(x.f); k.pub ||= c[1] === 'public'; k.abstract ||= /\babstract\b/.test(l); k.text += x.text; if (/\w*(Policy|Permission)Name\s*=/.test(x.text)) k.policies = true; k.at ||= { f: x.f, n: i + 1 };
       cls = c[2]; attrs = ''; continue;
     }
     const m = cls && l.match(/^\s*(\[.*\]\s*)?public\s+(?:(?:async|virtual|override|new|sealed)\s+)*([A-Za-z_][\w<>,\[\]? .]*?)\s+(\w+)\s*(?:<[^>]*>)?\s*\(/);
@@ -119,17 +120,23 @@ for (const x of src) {
     attrs = '';
   }
 }
-const AUTH = /(\[|\.|,\s*)Authorize\s*[(\],]/, PERM = /(\[|\.|,\s*)Authorize\s*\(\s*[^)\s]/, HID = /RemoteService\s*\(\s*(false|IsEnabled\s*=\s*false)|IntegrationService/, ANON = /AllowAnonymous/;
+const AUTH = /(\[|\.|,\s*)(?:Abp(?:Mvc|Api)?)?Authorize\s*[(\],]/, PERM = /(\[|\.|,\s*)(?:Abp(?:Mvc|Api)?)?Authorize\s*\(\s*[^)\s]/, HID = /RemoteService\s*\(\s*(false|IsEnabled\s*=\s*false)|IntegrationService/, ANON = /AllowAnonymous/;
 const chain = n => { const out = [], q = [n], seen = new Set(); while (q.length) { const c = q.shift(); if (seen.has(c)) continue; seen.add(c); out.push(c); if (classes[c]) q.push(...classes[c].bases); } return out; };
 const convFiles = src.filter(x => /I(Controller|Application|Action)ModelConvention/.test(x.text) && /AuthorizeFilter/.test(x.text));
 const convTypes = new Set(convFiles.flatMap(x => [...x.text.matchAll(/typeof\((\w+)\)/g)].map(m => m[1])));
 const fallback = hits(/FallbackPolicy\s*=|RequireAuthenticatedUser\(\)/, { file: /\.cs$/ });
-const INCHECK = /CheckPolicyAsync|AuthorizationService\.|CheckAsync\(\w*Permissions|IsGrantedAsync|AbpAuthorizationException|return\s+Unauthorized\(|return\s+Forbid\(|CurrentUser\.(GetId\(\)|Id\b|IsAuthenticated|IsInRole)|GetUserId\(\)|VerifySignature|FixedTimeEquals/;
+// [RemoteService(false)] on a method only removes the /api/app route: the default {controller}/{action} route still runs it (tried on ABP 8.3.2).
+// On a controller it changes nothing. A convention that takes the action out of MVC does close it.
+const hidesActions = src.some(x => /\.cs$/.test(x.f) && /I(Application|Controller|Action)ModelConvention/.test(x.text) && /RemoteService/.test(x.text) && /Actions\.Remove|Controllers\.Remove|Selectors\.Clear/.test(x.text));
+const defaultRoute = !!abp && hits(/UseConfiguredEndpoints\s*\(|MapControllerRoute\s*\(|MapDefaultControllerRoute\s*\(|UseMvcWithDefaultRoute/, { file: /\.cs$/ }).length > 0;
+const INCHECK = /PermissionChecker\.(Authorize|IsGranted)|AbpSession\.(GetUserId|UserId)|CheckPolicyAsync|AuthorizationService\.|CheckAsync\(\w*Permissions|IsGrantedAsync|AbpAuthorizationException|return\s+Unauthorized\(|return\s+Forbid\(|CurrentUser\.(GetId\(\)|Id\b|IsAuthenticated|IsInRole)|GetUserId\(\)|VerifySignature|FixedTimeEquals/;
 function classAuth(n) { for (const c of chain(n)) { const a = classes[c]?.attrs || ''; if (ANON.test(a)) return 'ANON'; if (PERM.test(a)) return 'PERMISSION'; if (AUTH.test(a)) return 'LOGIN'; } return ''; }
 const EXTBASE = /^(Crud|Identity|Permission|Setting|Tenant|Feature|CmsKit|Page|Blog|Comment|Media|Account|Profile)\w*(AppService|AppServiceBase|Controller)$/;
 function isEndpoint(n) { const c = classes[n]; if (!c || !c.pub || c.abstract) return ''; const ch = chain(n); if (/Controller$/.test(n) || ch.some(b => /^(AbpController|ControllerBase|Controller|AbpControllerBase)$/.test(b))) return 'controller'; if (ch.some(b => /(ApplicationService|AppService|AppServiceBase)$/.test(b) && (b !== n || c.bases.some(z => /AppService|ApplicationService/.test(z)))) || ch.includes('IRemoteService')) return HID.test(c.attrs) ? '' : 'service'; return ''; }
 function protection(m, deep = true) {
-  if (HID.test(m.attrs)) return 'HIDDEN'; if (/NonAction/.test(m.attrs)) return 'HIDDEN';
+  if (/NonAction/.test(m.attrs) || /IntegrationService/.test(m.attrs)) return 'HIDDEN';
+  if (HID.test(m.attrs) && (hidesActions || (isEndpoint(m.cls) !== 'controller' && !defaultRoute))) return 'HIDDEN';
+  if (hidesActions && HID.test(classes[m.cls].attrs)) return 'HIDDEN';
   if (ANON.test(m.attrs)) return 'PUBLIC'; if (PERM.test(m.attrs)) return 'PERMISSION'; if (AUTH.test(m.attrs)) return 'LOGIN';
   const c = classAuth(m.cls); if (c === 'PERMISSION' || c === 'LOGIN') return c; if (c === 'ANON') return 'PUBLIC';
   if (chain(m.cls).some(x => convTypes.has(x))) return 'CONVENTION';
@@ -142,7 +149,9 @@ function protection(m, deep = true) {
   }
   return fallback.length ? 'FALLBACK' : 'OPEN';
 }
-const eps = methods.filter(m => isEndpoint(m.cls)).map(m => ({ ...m, kind: isEndpoint(m.cls), p: protection(m) })).filter(e => e.p !== 'HIDDEN');
+// CrudAppService brings five methods that no file shows; without policies they follow the class attribute only
+for (const k of Object.keys(classes)) { const c = classes[k], base = chain(k).find(b => !classes[b] && /^(Abstract|Async)?(KeyAsync|Key)?(Crud|ReadOnly)AppService(Base)?$/.test(b)); if (!base || !c.at || chain(k).some(b => classes[b] && classes[b].policies)) continue; for (const n of ['GetAsync', 'GetListAsync', 'CreateAsync', 'UpdateAsync', 'DeleteAsync'].slice(0, /ReadOnly/.test(base) ? 2 : 5)) if (!methods.some(m => m.name === n && chain(k).includes(m.cls))) methods.push({ cls: k, name: n, ...c.at, attrs: '', body: 'inherited from\n' + base + '\n', deps: {}, inherited: base }); }
+const eps = methods.filter(m => isEndpoint(m.cls)).map(m => ({ ...m, kind: isEndpoint(m.cls), p: protection(m), shown: HID.test(m.attrs) || (HID.test(classes[m.cls].attrs) && isEndpoint(m.cls) === 'controller') })).filter(e => e.p !== 'HIDDEN');
 const epCount = eps.reduce((a, e) => (a[e.p] = (a[e.p] || 0) + 1, a), {});
 const isRead = e => /^(Get|Find|List|Search|Index|Details|Check|Is|Has|Count|Load|Show|View|Home)/.test(e.name) && !/Export|Decrypt/.test(e.name) && !/Http(Post|Put|Delete|Patch)/.test(e.attrs);
 const openW = eps.filter(e => ['OPEN', 'BASE?'].includes(e.p) && !isRead(e)), pages = eps.filter(e => e.p === 'OPEN' && isRead(e) && e.kind === 'controller' && /\bView\(|Redirect/.test(e.body)), openR = eps.filter(e => e.p === 'OPEN' && isRead(e) && !pages.includes(e)), pubW = eps.filter(e => e.p === 'PUBLIC' && !isRead(e));
@@ -150,6 +159,14 @@ const loginOnly = eps.filter(e => e.p === 'LOGIN' && RISK.test(e.name));
 const group = es => { const by = {}; for (const e of es) (by[short(e.f)] ||= []).push(`${e.name.replace(/Async$/, '')}:${e.n}${e.p === 'BASE?' ? '?' : ''}`); return Object.entries(by).map(([k, v]) => `${k} → ${v.slice(0, 14).join(', ')}${v.length > 14 ? ` +${v.length - 14}` : ''}`); };
 
 if (cmd === 'methods' || cmd === 'next') { METHODS.run(cmd, { src, files, classes, methods, eps, chain, protection, short, mask, data: DATA, isRead }); process.exit(0); }
+
+// ---------------------------------------------------------------- settings: name, literal default, sent to browsers? (the value is never kept)
+const SECNAME = /(key|secret|token|password|passphrase|credential|connectionstring)\w*["')]*$/i, OPENNAME = /(site|public|publishable|widget)_?-?key|Password\W*\.?(Require|Force|Period|Enable)|Lifetime|Expir|Length|Count|KeyPrefix/i, settings = [];
+for (const x of src) if (/\.cs$/.test(x.f)) for (const m of x.text.matchAll(/new\s+SettingDefinition\s*\(/g)) {
+  let d = 1, q = false, j = m.index + m[0].length; const from = j; for (; j < x.text.length && d && j < from + 3000; j++) { const ch = x.text[j]; if (ch === '"' && x.text[j - 1] !== '\\') q = !q; if (q) continue; if (ch === '(') d++; if (ch === ')') d--; }
+  const t = x.text.slice(from, j - 1), name = t.split(',')[0].trim().slice(0, 90), lit = (t.match(/^[^,]+,\s*(?:defaultValue:\s*)?"([^"\s]{12,})"/) || t.match(/defaultValue:\s*"([^"\s]{12,})"/) || [])[1];
+  if (SECNAME.test(name) && !OPENNAME.test(name)) settings.push({ f: x.f, n: x.text.slice(0, m.index).split('\n').length, name: name.replace(/"/g, ''), lit: !!lit && !/^https?:|^\*+$/.test(lit), shown: /isVisibleToClients:\s*true|new\s+(Visible|RequiresAuthentication)SettingClientVisibilityProvider/.test(t) });
+}
 
 // ---------------------------------------------------------------- secrets
 const PLACE = /<[^>]+>|\{\w+\}|CHANGE_?ME|your[-_ ]|xxx+|\*\*\*|placeholder|example|\$\{|\{\{|%\w+%|__\w+__/i, secret = [];
@@ -166,6 +183,9 @@ for (const x of files) {
     for (m of l.matchAll(/["']?([\w:]*(?:secret|passphrase|apikey|api_key|signingkey|privatekey|encryptionkey|clientsecret|accesstoken|password))["']?\s*[:=]\s*[$@]*["']([^"']{8,})["']/gi)) if (!PLACE.test(m[2]) && !/\s/.test(m[2]) && (cfg || /\.cs$/.test(x.f)) && !/sk-|AIza|^https?:|Permissions?\.|DisplayName|nameof/.test(m[2]) && (cfg || !/^[A-Za-z][A-Za-z.:_]*$/.test(m[2])) && !/^[A-Za-z.]+:[A-Za-z.:]+$/.test(m[2])) addS('Hard-coded ' + m[1].split(':').pop(), x, i);
   });
 }
+for (const s of settings) if (s.lit) { const x = files.find(z => z.f === s.f); addS('Secret as default value of setting ' + s.name, x, s.n - 1); }
+// keys that the project templates ship: the same in every project that never changed them
+const tplKey = hits(/_C421AAEE0D114E9C\b/, { file: /\.(cs|json|config)$/ }), tplPass = hits(/gsKnGZ041HLL4IM8/, { file: /\.(cs|json|config)$/ }); for (const h of tplPass) addS('Template encryption key', files.find(z => z.f === h.f), h.n - 1);
 const isPublicIp = s => { const m = s.match(/(\d{1,3}(?:\.\d{1,3}){3})/); return m && !/^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|198\.1[89]\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m[1]); };
 const dbPublic = hits(/(Server|Data Source|Host)\s*=\s*[^;"]*\d{1,3}(\.\d{1,3}){3}/i, { file: CONFIG, comments: true }).concat(hits(/(Server|Data Source)\s*=\s*\d{1,3}(\.\d{1,3}){3}/i, { file: /\.cs$/ })).filter(h => isPublicIp(h.t)).map(h => ({ ...h, srv: h.t.match(/(?:Server|Data Source|Host)\s*=\s*([^;"]+)/i)[1].trim() }));
 const pubFiles = []; // key material inside folders the web server hands out (looked up on disk: ignored files get deployed too)
@@ -218,9 +238,10 @@ function decide(dep) {
   // front-end secrets
   const fe = hits(/api\.openai\.com|api\.anthropic\.com|Bearer sk-|firebase-admin/, { file: FE }), gk = secret.filter(s => /browser/.test(s.kind));
   fe.length || secret.some(s => /frontend/.test(s.kind)) ? set('XS-04', 'FAIL', 'Critical', locs(fe.length ? fe : secret.filter(s => /frontend/.test(s.kind)))) : gk.length ? set('XS-04', 'PARTIAL', 'Low', `Browser Google key ${gk.slice(0, 3).map(s => short(s.f) + ':' + s.n).join(', ')}: restrict by referrer and API`) : set('XS-04', 'PASS', '', 'No paid/admin API or key in frontend code');
+  const seenSet = settings.filter(s => s.shown); if (seenSet.length) set('XS-04', 'FAIL', 'Critical', 'Secret settings are sent to browsers with the application configuration: ' + seenSet.slice(0, 5).map(s => `${s.name} ${short(s.f)}:${s.n}`).join('; '));
   // endpoints
   set('AC-09', openW.length ? 'PARTIAL' : 'PASS', 'Low', `${openW.length ? openW.length + ' open non-read endpoints to justify or close; ' : ''}inventory: ${Object.entries(epCount).map(([k, v]) => k + ' ' + v).join(', ') || 'no .NET endpoints'} (full list: security-reports/data/endpoints.txt)`);
-  const mt = hits(/MultiTenancyConsts|const bool IsEnabled\s*=/, { file: /MultiTenancyConsts\.cs$/ }).find(h => /IsEnabled\s*=/.test(h.t)), mtHits = hits(/Disable<IMultiTenant>|CurrentTenant\.Change\(/, { file: CS });
+  const mt = hits(/MultiTenancyConsts|const bool IsEnabled\s*=/, { file: /MultiTenancyConsts\.cs$/ }).find(h => /IsEnabled\s*=/.test(h.t)), mtHits = hits(/Disable<IMultiTenant>|CurrentTenant\.Change\(|TenantResolvers\.(Insert|Add|Clear|Remove)|AddDomainTenantResolver|SetTenantId\(|AbpSession\.Use\(|DisableFilter\(|TenantBound\w*Provider/, { file: CS });
   if (mt && /=\s*false/.test(mt.t)) set('AC-05', 'N/A', '', `Single tenant (${loc(mt)})`), set('BL-07', 'N/A', '', 'Single tenant: no store/tenant creation');
   else if (!hits(/IMultiTenant\b|\bTenantId\b|TenantManager|CurrentTenant|ITenantAppService/i, { file: CS }).length) set('AC-05', 'N/A', '', 'No multi-tenancy in code'), set('BL-07', 'N/A', '', 'No tenant creation in code');
   else { E['AC-05'] = mtHits.concat(hits(/input\.TenantId/, { file: CS })); E['BL-07'] = hits(/(Create|Register)\w*(Tenant|Store|Demo)\w*\(/, { file: CS }).slice(0, 4).concat(openW.concat(pubW).filter(e => /Store|Tenant|Demo/.test(e.name)).map(e => ({ f: e.f, n: e.n, t: `${e.p} ${e.cls}.${e.name}` }))); if (!E['BL-07'].length) set('BL-07', 'PASS', '', 'No open tenant/store creation endpoint'); }
@@ -231,10 +252,11 @@ function decide(dep) {
   const anyO = hits(/AllowAnyOrigin\(\)|SetIsOriginAllowed\(\s*\w*\s*=>\s*true/, { file: CS }), corsL = lh.filter(h => /Cors/i.test(h.t)), wild = hits(/SetIsOriginAllowedToAllowWildcardSubdomains/, { file: CS }), wildO = hits(/"CorsOrigins"[^\n]*\*\./, { file: SHIP });
   anyO.length ? set('AC-06', 'FAIL', 'High', locs(anyO)) : corsL.length ? set('AC-06', 'FAIL', 'Medium', 'localhost allowed in production CORS: ' + locs(corsL)) : wildO.length ? set('AC-06', 'PARTIAL', 'Low', 'Wildcard subdomain origins: ' + locs(wildO.concat(wild), 3)) : set('AC-06', 'PASS', '', 'Explicit origin list' + (wild.length ? ` (wildcard helper unused by config, ${loc(wild[0])})` : ''));
   // auth
-  const da = hits(/1q2w3E\*|AdminPasswordDefaultValue/, { file: /\.(cs|json|ts)$/ }).filter(h => { const c = h.t.match(/const\s+string\s+(\w+)/); return !c || src.some(x => x.f !== h.f && x.text.includes(c[1])) || (src.find(x => x.f === h.f).text.split(c[1]).length > 2); }), seeded = da.some(h => /Seed|Migrat|Tenant|Store\w*Manager|Creation/i.test(h.f));
+  const da = hits(/1q2w3E\*|AdminPasswordDefaultValue|"123qwe"|\bUser\.DefaultPassword\b/, { file: /\.(cs|json|ts)$/ }).filter(h => { const c = h.t.match(/const\s+string\s+(\w+)/); return !c || src.some(x => x.f !== h.f && x.text.includes(c[1])) || (src.find(x => x.f === h.f).text.split(c[1]).length > 2); }), seeded = da.some(h => /Seed|Migrat|Tenant|Store\w*Manager|Creation/i.test(h.f));
   da.length ? (set('AU-12', 'FAIL', seeded ? 'Critical' : 'High', 'Default/shared credential in code: ' + locs(da)), set('CF-07', 'N/A', '', 'Counted under AU-12')) : (set('AU-12', 'PASS', '', 'No framework default password in code (live accounts: see manual actions)'), set('CF-07', 'PASS', '', 'No default credential in seed code'));
   const jw = hits(/Validate(Issuer|Audience|Lifetime|IssuerSigningKey)\s*=\s*false|ignoreExpiration:\s*true/, { file: /\.(cs|ts|js)$/ }).concat(hits(/"RequireHttpsMetadata"\s*:\s*"?false/i, { file: prodCfg })), dc = hits(/AddDevelopmentEncryptionAndSigningCertificate\s*=\s*false|AddProductionEncryptionAndSigningCertificate|AddSigningCertificate/, { file: CS }), jwt = hits(/AddJwtBearer|AddOpenIddict|OpenIddict|AddAbpJwtBearer/, { file: CS });
   jw.length ? set('AU-05', 'FAIL', 'High', locs(jw)) : !jwt.length ? (E['AU-05'] = hits(/[Tt]oken\w*\.(Issue|Create|Generate)\w*\(|CreateToken\(|\[HttpPost[^\]]*[Ll]ogin/, { file: CS })).length || eps.length ? 0 : set('AU-05', 'N/A', '', 'No server code with logins') : abp && !dc.length ? set('AU-05', 'PARTIAL', 'Medium', 'No production signing certificate configured; ' + locs(jwt, 2)) : set('AU-05', 'PASS', '', 'Validation not weakened; ' + locs(dc.length ? dc : jwt, 2));
+  if (tplKey.length) set('AU-05', 'FAIL', 'Critical', 'The token signing key is the one from the project template, so anyone can make a login for any user: ' + locs(tplKey));
   const tl = hits(/SetAccessTokenLifetime|AccessTokenLifetime|TimeSpan\.From\w+\(\d+\).*[Tt]oken/, { file: CS }).filter(h => /Access/.test(h.t)), long = tl.filter(h => { const m = h.t.match(/From(Hours|Days|Minutes)\((\d+)/); return m && (m[1] === 'Days' || (m[1] === 'Hours' && +m[2] > 1) || (m[1] === 'Minutes' && +m[2] > 60)); });
   long.length ? set('AU-11', 'PARTIAL', 'Medium', 'Access token > 1h: ' + locs(long)) : jwt.length ? set('AU-11', 'PASS', '', tl.length ? locs(tl) : 'Framework default lifetime (OpenIddict: 1 hour)') : eps.length ? (E['AU-11'] = E['AU-05'] || []) : set('AU-11', 'N/A', '', 'No server code with logins');
   const ls = hits(/(localStorage|sessionStorage)\.setItem\([^)]*(token|jwt)/i, { file: /\.(ts|js)$/ }), ngAbp = ngApps.some(p => Object.keys(p.deps).some(d => /^@abp\/ng\.(core|oauth)/.test(d)));
@@ -272,6 +294,8 @@ function decide(dep) {
   // ---- evidence for the judged controls
   const as = es => es.map(e => ({ f: e.f, n: e.n, t: `${e.p} ${e.name}` }));
   E['AC-08'] = as(eps.filter(e => /Test[A-Z]|Debug|Backfill|Ensure|Seed|Migrat|Plesk|CPanel|Encrypt|Decrypt|OpenAi|Maps?Controller|Command/.test(e.cls + '.' + e.name) && ['OPEN', 'PUBLIC', 'LOGIN', 'BASE?'].includes(e.p)));
+  E['AC-08'] = as(eps.filter(e => e.shown && ['OPEN', 'PUBLIC', 'LOGIN', 'BASE?'].includes(e.p))).map(h => ({ ...h, t: h.t + ' — [RemoteService(false)] does not close it, see abp.md' })).concat(E['AC-08']);
+  ev('AC-02', /SetGlobalAsync\(|SetForTenantAsync\(|ChangeSettingFor(Application|Tenant)Async\(/, { file: CS });
   E['LG-07'] = as(openW.concat(pubW).filter(e => /Log|Visit|Track|Event|Telemetry|View[A-Z]/.test(e.name) && !/Log(in|out)/.test(e.name)));
   E['CR-06'] = as(eps.filter(e => /Encrypt|Decrypt|Sign[A-Z]|Hash/.test(e.name)));
   E['AC-03'] = as(eps.filter(e => ['OPEN', 'PUBLIC', 'LOGIN', 'IN-METHOD', 'DELEGATED'].includes(e.p) && /Order|Address|Profile|Invoice|Wallet|Cart|Customer|Request/.test(e.cls + e.name) && /\(\s*[^)]*\b(Guid|long|int|string)\??\s+\w*(id|Id|number|Number|code|token)\b/.test(e.body.split('{')[0]) && !/CurrentUser|GetUserId/.test(e.body)));
@@ -289,7 +313,8 @@ function decide(dep) {
   ev('AU-09', /\w*Check\w*Exist\w*(Email|Phone|User)\w*|\w*Exists?(Email|Phone|User)\w*|UserNotFound|EmailNotFound|IsRegistered\w*|AlreadyRegistered/, { file: CS });
   ev('AU-10', /RandomNumberGenerator|new (System\.)?Random|const\b.*(MaxWrong|MaxAttempts|CodeLength|MaxSends)|(CodeLifetime|ResendCooldown|SendWindow)\s*=|[Oo]tp\w*(Expir|Attempt)\w*\s*[=<>]/, { file: CS });
   ev('AU-10', /\b(Submit)?[Vv]erif\w*(Code|Phone|Otp)\w*\(/, { file: CS });
-  ev('AU-13', /RequireConfirmed\w+|EmailConfirmed\s*=|PhoneNumberConfirmed\s*=|SetEmailConfirmed|SetPhoneNumberConfirmed|IsSelfRegistrationEnabled/, { file: CS });
+  ev('AU-10', /HandlePasswordAsync|SetSuccessResultAsync|AllowPasswordFlow|GrantTypes\.Password|ResourceOwnerPassword\w*|[tT]woFactorCode\s*=|Show\w*Code\(/, { file: CS });
+  ev('AU-13', /IsDefault\s*=\s*true|AddDefaultRolesAsync|RequireConfirmed\w+|EmailConfirmed\s*=|PhoneNumberConfirmed\s*=|SetEmailConfirmed|SetPhoneNumberConfirmed|IsSelfRegistrationEnabled/, { file: CS });
   ev('AU-14', /FindByIdAsync\(\s*input|GetByIdAsync\(\s*(input|user)/, { file: /(Auth|Account|Login)\w*\.cs$/ });
   ev('AU-15', /(ChangePassword|ChangeEmail|ChangePhone\w*|SetPhoneNumber|SetEmail)Async\(/, { file: CS });
   ev('IN-02', /\[(StringLength|MaxLength|DynamicStringLength|Range|EmailAddress|RegularExpression)\b|AbstractValidator</, { file: CS, dto: true });
@@ -306,7 +331,7 @@ function decide(dep) {
   ev('CF-02', /UseAbpSecurityHeaders|X-Content-Type-Options|X-Frame-Options|frame-ancestors|Referrer-Policy|Permissions-Policy|removeServerHeader|X-Powered-By|AddServerHeader/, {});
   ev('CF-05', /SecurePolicy|HttpOnly\s*=|SameSite\w*\s*=|ConfigureApplicationCookie|ExpireTimeSpan/, { file: CS });
   ev('CF-06', /IgnoreAntiforgeryToken|AutoValidateAntiforgery|ValidateAntiForgeryToken|AbpAntiForgeryOptions/, { file: CS });
-  ev('RL-01', /AddRateLimiter|UseRateLimiter|GetFixedWindowLimiter|GetSlidingWindowLimiter|PermitLimit\s*=|RemoteIpAddress|EnableRateLimiting|RequireRateLimiting|KnownProxies|KnownNetworks/, { file: CS });
+  ev('RL-01', /AddRateLimiter|UseRateLimiter|GetFixedWindowLimiter|GetSlidingWindowLimiter|PermitLimit\s*=|RemoteIpAddress|EnableRateLimiting|RequireRateLimiting|KnownProxies|KnownNetworks|X-Forwarded-For|X-Real-IP|CF-Connecting-IP|"(RealIpHeader|ClientIdHeader)"/, { file: /\.cs$|appsettings[^/]*\.json$/ });
   // registered but never added to the pipeline: the limits do nothing
   const rlAdd = hits(/\bAddRateLimiter\(/, { file: CS }); if (rlAdd.length && !hits(/\bUseRateLimiter\(/, { file: CS }).length) set('RL-01', 'FAIL', 'Medium', 'AddRateLimiter without UseRateLimiter, so no limit is active: ' + locs(rlAdd));
   ev('RL-02', /RequestSizeLimit|MaxRequestBodySize|MultipartBodyLengthLimit|maxAllowedContentLength|client_max_body_size/, {});
@@ -324,7 +349,7 @@ function decide(dep) {
   ev('BL-08', /(Quantity|Stock|UsedCount|Used|NumberOfUse\w*|TimesUsed)\s*(-=|\+=|--|\+\+)|ExecuteUpdateAsync|IsolationLevel/, { file: CS });
   ev('BL-08', /TryAcquireLock\w*\(/, { file: CS });
   ev('LG-01', /IdentitySecurityLogManager|SecurityLog\w*|OnAuthenticationFailed|Log(Warning|Error)\([^)]*([Ll]ogin|[Pp]assword|[Dd]enied|[Ll]ocked)/, { file: CS });
-  ev('LG-06', /AbpAuditingOptions|\[Audited\]|EntityHistorySelectors|FullAudited\w+/, { file: CS });
+  ev('LG-06', /AbpAuditingOptions|IsEnabledFor(GetRequests|AnonymousUsers)|Configuration\.Auditing|\[Audited\]|EntityHistorySelectors|FullAudited\w+/, { file: CS });
   // password/otp DTO fields that lack [DisableAuditing]
   let secretFields = 0; E['LG-08'] = []; for (const x of src) if (/\.cs$/.test(x.f) && /Dto|Input|Model/i.test(x.f)) x.lines.forEach((l, i) => { if (/public\s+string\??\s+\w*(Password|Otp|VerificationCode|LoginCode|AccessToken|CaptchaToken)\w*\s*\{/i.test(l)) { secretFields++; const ok = /DisableAuditing/.test(x.lines.slice(Math.max(0, i - 5), i + 1).join(' ').split(/\}\s*$/).pop() + l) || /DisableAuditing/.test(x.lines.slice(Math.max(0, i - 4), i).filter(z => /\[/.test(z)).join(' ')); if (!ok) E['LG-08'].push({ f: x.f, n: i + 1, t: 'no [DisableAuditing]: ' + mask(l).trim() }); } }); if (!E['LG-08'].length) secretFields ? set('LG-08', 'PASS', '', `All ${secretFields} password/OTP/token DTO fields carry [DisableAuditing]`) : (E['LG-08'] = hits(/\((?=[^)]*\bstring\s+(code|otp\w*|password))[^)]*\)/i, { file: /(Controller|AppService)[\w.]*\.cs$/ }));
   // features that do not exist need no judgement

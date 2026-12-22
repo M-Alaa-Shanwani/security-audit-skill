@@ -17,6 +17,7 @@ It sends reads, and for writes only a body of the wrong type, so no method that 
 | Result | Means |
 |---|---|
 | `other-owner` | someone else's record was handed out: FAIL AC-03, High |
+| `secret-setting` | every visitor receives a key or password with the application settings: FAIL XS-04, Critical. Only its name and length are kept |
 | `bypass` | another spelling of the address skips the login: FAIL |
 | `customer` | an ordinary customer gets in: compare with what the method is for |
 | `open` | no login needed. Normal for the storefront, login and signed callbacks |
