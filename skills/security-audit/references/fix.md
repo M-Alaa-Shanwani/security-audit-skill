@@ -36,6 +36,16 @@ A fix does not count when it blocks one payload instead of the kind of input, tr
 
 If the project is open in another program or being edited, build and test in a separate clone, then apply the patch; it also avoids locked files.
 
+## Second look
+Read your staged diff once as someone who did not write it:
+- Replay the attack from `challenge.tsv` on the new code, then the same attack through another route, letter case, empty value, or a second try.
+- Does each line serve this finding? Take out the rest.
+- Did a check, test, limit or allowlist become looser anywhere? Then it is not a fix.
+- What can a caller do now that was impossible before (new route, new setting, new error text)?
+- Which inputs were accepted and are refused now, beyond the attack? Each one is a change for people: a line in `effects.tsv`, or a question if you cannot see who sends it.
+
+`effects.tsv` is for the owner, in their language: who (staff, customers, mobile app, partner), what they will notice, and the step needed before deployment. "Only the attacker is refused" is a good line once the callers are checked.
+
 ## Before you commit a batch: will it break something?
 Common ways a security fix breaks production:
 - **Forced admin MFA** while the admin panel has no code screen → every admin locked out. Put it behind a setting, off, and say so.
@@ -55,7 +65,7 @@ If a fix needs a business decision, skip it, leave the control open and list the
 ## Record
 A fix often changes controls in other batches (closing payout also moves BL-05): add a line for each control whose evidence changed, so the after report does not repeat an old claim. A control that also needs an unapproved batch stays PARTIAL.
 The scanner re-checks secrets, configuration, packages and endpoint exposure. Business logic, ownership and file checks rest on your own re-reading, so say how you verified them. No build possible (missing SDK or packages) → say so and make "full build and tests" the first condition before merging.
-Append to `data/after-verdicts.tsv`: PASS only when you verified it (build/test or re-read code); PARTIAL with what remains; keep FAIL if untouched. Write short prose for the reader in `data/after-notes.md`: verification results (commands and counts), behaviour changes, conditions before deployment, questions for the owner.
+Append to `data/after-verdicts.tsv`: PASS only when you verified it (build/test or re-read code); PARTIAL with what remains; keep FAIL if untouched. Write short prose for the reader in `data/after-notes.md`: verification results (commands and counts), what was not tried, conditions before deployment, questions for the owner.
 
 ## Team actions, never code
 Rotating secrets ([rotation.md](rotation.md)), firewall/CDN, hosting panel, database data, applying migrations, deployment, history purge. Add extra rows to `data/manual.tsv`: `Priority(today|week|planned)  Action  Finding  Owner  Where  DoneWhen`.

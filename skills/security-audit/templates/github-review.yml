@@ -1,0 +1,70 @@
+# Pull request checks: a free rule check on every change, and an AI review only when the change touches something sensitive.
+# Needs one repository secret: CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token", uses your plan) or ANTHROPIC_API_KEY (billed per use).
+# Read-only on purpose: the review can neither push, comment nor run the project's code. Do not switch to pull_request_target.
+name: security-review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: security-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'security-review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the tools from the target branch, not from the pull request
+        id: tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/security"
+          for f in check-changes.js ci-review.js pr-review.md; do
+            git show "origin/$GITHUB_BASE_REF:.security/$f" > "$RUNNER_TEMP/security/$f" || { echo "::warning::.security/$f is not on the target branch yet, so this pull request is not checked"; exit 0; }
+          done
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Rule check (no AI)
+        if: steps.tools.outputs.ready == 'true'
+        run: node "$RUNNER_TEMP/security/check-changes.js" --diff "origin/$GITHUB_BASE_REF"
+      - name: Is an AI review worth it?
+        id: need
+        if: steps.tools.outputs.ready == 'true'
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: node "$RUNNER_TEMP/security/ci-review.js" needed "origin/$GITHUB_BASE_REF"
+      - name: Prepare the review
+        id: prep
+        if: steps.need.outputs.needed == 'true'
+        env:
+          HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then echo "::warning::No Claude key is available to this run (missing secret, or a pull request from a fork): the AI review was skipped"; exit 0; fi
+          git diff --no-color --no-ext-diff "origin/$GITHUB_BASE_REF...HEAD" > security-review.diff
+          mark="END_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          { echo "brief<<$mark"; cat "$RUNNER_TEMP/security/pr-review.md"; echo; echo "$mark"; echo "go=true"; } >> "$GITHUB_OUTPUT"
+      - name: AI review
+        id: ai
+        if: steps.prep.outputs.go == 'true'
+        continue-on-error: true
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prep.outputs.brief }}
+          claude_args: |
+            --max-turns 40
+            --allowedTools "Read,Glob,Grep"
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Agent"
+            --json-schema '{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"severity":{"type":"string","enum":["Critical","High","Medium","Low"]},"file":{"type":"string"},"line":{"type":"integer"},"problem":{"type":"string"},"attacker":{"type":"string"},"fix":{"type":"string"}},"required":["severity","file","line","problem","attacker","fix"]}},"checked":{"type":"string"}},"required":["findings","checked"]}'
+      - name: Result
+        if: steps.prep.outputs.go == 'true'
+        env:
+          REVIEW: ${{ steps.ai.outputs.structured_output }}
+        run: node "$RUNNER_TEMP/security/ci-review.js" report

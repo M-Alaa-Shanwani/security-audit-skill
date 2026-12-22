@@ -2,6 +2,27 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- Helper agents where they save quota or catch mistakes: readers share the code of a large project in `deep`, a checker tries to disprove serious findings without seeing how they were found, and a reviewer who did not write the fixes checks them. Small projects get no readers.
+- `guard ci`: a GitHub workflow for pull requests. A free rule check runs on every change, and an AI review only when something sensitive changed. Read-only, and installed only on request.
+- `triage <file>`: checks the findings of another scanner (SARIF) against the code and sorts them into real, false alarm and unsure.
+- Critical and High findings must name the attacker, the route, the protection that was looked for and the gain. The report shows who can do it.
+- After a fix, the report says what changes for people and what must happen before deployment. A sensitive fix without that cannot be marked fixed.
+- Answers from the owner are remembered in later audits instead of being asked again.
+- The digest shows earlier security fixes from git, findings that were open last time in code that changed since, and text that tries to steer a reviewer or an AI.
+- `status` names open findings whose code changed since the audit.
+- Findings are also written as `data/findings.sarif`.
+- Guidance on settings that disable a protection together, on what is reachable before login, and a second look at each fix.
+
+### Changed
+- `security-reports/` is kept out of git, unless the team already commits it.
+- A verdict with too many columns is refused instead of losing its confidence value.
+
+### Fixed
+- Findings and verdicts that cite a `.json` or `.cshtml` file are matched to that file. Before, a changed settings file could keep its old verdict in a repeat audit.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added

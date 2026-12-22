@@ -6,11 +6,14 @@
 // verdicts.tsv / after-verdicts.tsv:  ID  Status  Severity  Evidence  Impact  Fix  FixType(CODE|MANUAL|BOTH)  Batch  Confidence(proved|traced|pattern)
 // methods-review.tsv (one line per method from scan.js next):  Key  ok|public|fix|ask  Severity  Why (file:line)  Control
 // questions.tsv (what only the owner knows):  Controls  Question  IfYes  IfNo  Answer(empty until the user replies)
+// challenge.tsv (one line per Critical/High finding you judged):  ID  Attacker  Route(entry -> file:line)  GuardLookedFor  Gain
+// effects.tsv (what a fix changes for people):  Controls  Who  WhatChanges  Step(before deployment, may be empty)
+// facts.tsv is written by scan.js: answers of earlier runs
 // --out=<data folder> keeps everything outside the project
 // manual.tsv (optional extra actions): Priority(today|week|planned)  Action  Finding  Owner  Where  DoneWhen
 'use strict';
 const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
-const CONTROLS = require('./controls.js'), TX = require('./texts.js'), METHODS = require('./methods.js');
+const CONTROLS = require('./controls.js'), TX = require('./texts.js'), METHODS = require('./methods.js'), TEAM = require('./team.js');
 const [cmd, proj] = process.argv.slice(2), li = process.argv.indexOf('--lang'), lang = li > 0 ? process.argv[li + 1] : 'ar', ar = lang === 'ar', L = (a, e) => ar ? a : e;
 const outArg = process.argv.find(a => a.startsWith('--out=')), ROOT = path.resolve(proj || '.'), D = outArg ? path.resolve(outArg.slice(6)) : path.join(ROOT, 'security-reports', 'data'), OUT = path.dirname(D);
 const p = f => path.join(D, f), st = JSON.parse(fs.existsSync(p('state.json')) ? fs.readFileSync(p('state.json'), 'utf8') : '{}');
@@ -23,6 +26,7 @@ function verdicts(file) {
   const m = {}, errs = [];
   for (const r of read(file)) {
     const [id, s0, sev, e, imp, fix, type, batch, conf] = r, s = (s0 || '').toUpperCase().replace(/^NA$/, 'N/A');
+    if (r.length > 9) errs.push(`${id}: ${r.length} columns, 9 at most; Confidence is the 9th, so a value may be in the wrong place`);
     if (!byId[id]) { errs.push(`unknown ID "${id}"`); continue; } if (!STS.includes(s)) { errs.push(`${id}: bad status "${s0}"`); continue; }
     if (LEAK.test(r.join(' '))) { errs.push(`${id}: contains a secret value; write the location only`); continue; }
     if (['FAIL', 'PARTIAL'].includes(s) && !SEV.includes(sev)) errs.push(`${id}: ${s} needs a severity (${SEV.join('/')})`);
@@ -43,7 +47,7 @@ const SN = { PASS: L('متطبق', 'Pass'), PARTIAL: L('جزئي', 'Partial'), F
 const CONF = { proved: L('مثبتة باختبار أو تشغيل', 'proved by a test or a run'), traced: L('متأكدين من قراية الكود، من غير تشغيل', 'traced by reading the code, not run'), pattern: L('الماسح لقاها بنمط في الكود', 'found by a scanner pattern') };
 // what a PASS rests on: a test that ran, code that was really read (scan.js logs every line it shows), or only a pattern
 const BASIS = { tested: L('مختبر', 'tested'), read: L('الملف اتقرا كامل', 'read in full'), lines: L('السطور دي بس اتقرت', 'cited lines read'), pattern: L('نمط بس', 'pattern only') };
-const reads = METHODS.readLog(D), TRACE = ['access', 'auth', 'money', 'upload'], CITE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:csproj|cshtml|cs|tsx?|jsx?|mjs|vue|html|liquid|json|ya?ml|config|conf|py|php|java))(?::(\d+)(?:-(\d+))?)?/g;
+const reads = METHODS.readLog(D), TRACE = ['access', 'auth', 'money', 'upload'], SERIOUS = [...TRACE, 'input'], CITE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:csproj|cshtml|cs|tsx?|jsx?|mjs|vue|html|liquid|json|ya?ml|config|conf|py|php|java))(?![A-Za-z0-9])(?::(\d+)(?:-(\d+))?)?/g;
 let tree = null; const texts = {};
 function find(ref) {
   tree ??= METHODS.projectFiles(ROOT);
@@ -83,7 +87,7 @@ function methodReview(final) {
   return { md, errs, gone, line };
 }
 // a fix that may lock out staff, an app or a partner waits for the owner's answer
-const questions = () => read('questions.tsv').filter(r => r[1]).map(r => ({ ids: (r[0] || '').match(/[A-Z]{2}-\d\d/g) || [], q: r[1], yes: r[2] || '', no: r[3] || '', a: r[4] || '' }));
+const questions = () => read('questions.tsv').filter(r => r[1]).map(r => ({ ids: (r[0] || '').match(/[A-Z]{2}-\d\d/g) || [], q: r[1], yes: r[2] || '', no: r[3] || '', a: r[4] || (read('facts.tsv').find(f => f[1] === r[1]) || [])[2] || '' }));
 const waiting = () => questions().filter(q => !q.a);
 const askList = qs => qs.map((q, i) => `${i + 1}. ${q.q} (${q.ids.join(', ')})${q.yes ? `\n   - ${L('لو آه', 'If yes')}: ${q.yes}` : ''}${q.no ? `\n   - ${L('لو لأ', 'If no')}: ${q.no}` : ''}${q.a ? `\n   - ${L('الرد', 'Answer')}: ${q.a}` : ''}`).join('\n');
 const TOPIC_BATCH = { secrets: 1, auth: 2, access: 3, input: 3, upload: 3, money: 4, web: 5, data: 5, supply: 6 };
@@ -103,8 +107,31 @@ function manual(a, before) {
   fs.writeFileSync(path.join(OUT, `${st.date}-3-manual-actions.md`), s); return rows;
 }
 function catTable(a, b) { return `| ${L('الفئة', 'Category')} | ${b ? L('قبل | بعد', 'Before | After') : L('الالتزام', 'Compliance')} | ${L('مفتوح', 'Open')} |\n|---|${b ? '---|' : ''}---|---|\n` + Object.keys(CAT).map(k => { const f = z => { const c = cnt(z.filter(v => v.id.startsWith(k))); return c.PASS + c.PARTIAL + c.FAIL ? pct(c) + '%' : '—'; }, now = b || a; return `| ${k} ${CAT[k][ar ? 0 : 1]} | ${b ? f(a) + ' | ' + f(b) : f(a)} | ${open(now).filter(v => v.id.startsWith(k)).length} |`; }).join('\n'); }
-function findings(a) { return open(a).map(v => `### [${v.sev}] ${v.id} — ${title(v.id)} (${SN[v.s]})\n- **${L('فين', 'Where')}:** ${v.e}\n${v.imp ? `- **${L('الأثر', 'Impact')}:** ${v.imp}\n` : ''}- **${L('درجة التأكد', 'Confidence')}:** ${CONF[v.c] || CONF.pattern}\n${v.fix ? `- **${L('الحل', 'Fix')}:** ${v.fix} (${v.type}${v.b ? `, ${L('دفعة', 'batch')} ${v.b}` : ''})\n` : ''}`).join('\n'); }
-function dash(b, a) { const args = [path.join(__dirname, 'render-dashboard.js'), '--before', p('before.tsv'), ...(a ? ['--after', p('after.tsv')] : []), '--manual', p('manual-all.tsv'), '--project', name, '--lang', lang, '--date', st.date, '--meta', `${st.branch} @ ${st.head} · ${st.stack}`, '--out', path.join(OUT, `${st.date}-dashboard.html`)]; const r = spawnSync(process.execPath, args, { encoding: 'utf8' }); if (r.status) console.error(r.stderr); }
+const proof = () => Object.fromEntries(read('challenge.tsv').map(x => [x[0], x]));
+// a serious finding must survive one honest attempt to knock it down
+function unchallenged() {
+  const C = proof(), out = [];
+  for (const x of Object.values(C)) if (LEAK.test(x.join(' '))) out.push(`challenge ${x[0]}: contains a secret value; write the location only`);
+  for (const v of Object.values(V)) if (['FAIL', 'PARTIAL'].includes(v.s) && ['Critical', 'High'].includes(v.sev) && v.type !== 'MANUAL' && SERIOUS.includes(byId[v.id].topic)) { const x = C[v.id]; if (!x || x.length < 5 || x.slice(1, 5).some(z => !z)) out.push(`${v.id}: a ${v.sev} finding needs a line in challenge.tsv: ID  Attacker  Route  GuardLookedFor  Gain. If you cannot fill one of them, lower the severity or drop the finding`); else if (!/\.\w+:\d+/.test(x[2])) out.push(`${v.id}: the route in challenge.tsv needs file:line`); }
+  return out;
+}
+// an independent checker who refutes a finding is not overruled in silence; a lower severity from the checker wins
+const vote = (v, C) => TEAM.votes(ROOT, D, v.id, v.e, (C[v.id] || [])[2]);
+function independent(list) {
+  const C = proof(), out = [];
+  for (const v of list) if (['FAIL', 'PARTIAL'].includes(v.s) && SERIOUS.includes(byId[v.id].topic)) { const r = vote(v, C); if (r.refuted > r.stands) out.push(`${v.id}: ${r.refuted > 1 ? 'two independent checkers refuted it' : 'an independent checker refuted it'} (${r.why}). Read that line, then change the verdict in verdicts.tsv${r.refuted > 1 ? '' : ', or run "team.js claims" for a second checker'}`); else if (r.stands && SEV.indexOf(r.sev) > SEV.indexOf(v.sev)) v.sev = r.sev; }
+  return out;
+}
+const effects = () => read('effects.tsv').filter(x => x[2]).map(x => ({ ids: (x[0] || '').match(/[A-Z]{2}-\d\d/g) || [], who: x[1] || '', what: x[2], step: x[3] || '' }));
+function findings(a) { const C = proof(), chk = v => { const r = vote(v, C), n = r.stands + r.refuted + r.unsure; return n ? `- **${L('مراجعة مستقلة', 'Independent check')}:** ${[[r.stands, L('أكدها', 'confirmed')], [r.refuted, L('نفاها', 'refuted')], [r.unsure, L('مش متأكد', 'unsure')]].filter(x => x[0]).map(x => `${x[0]} ${x[1]}`).join(', ')}\n` : ''; }; return open(a).map(v => `### [${v.sev}] ${v.id} — ${title(v.id)} (${SN[v.s]})\n- **${L('فين', 'Where')}:** ${v.e}\n${C[v.id] && C[v.id][1] ? `- **${L('مين يقدر يعملها', 'Who can do it')}:** ${C[v.id][1]}${C[v.id][4] ? ` — ${C[v.id][4]}` : ''}\n` : ''}${v.imp ? `- **${L('الأثر', 'Impact')}:** ${v.imp}\n` : ''}- **${L('درجة التأكد', 'Confidence')}:** ${CONF[v.c] || CONF.pattern}\n${chk(v)}${v.fix ? `- **${L('الحل', 'Fix')}:** ${v.fix} (${v.type}${v.b ? `, ${L('دفعة', 'batch')} ${v.b}` : ''})\n` : ''}`).join('\n'); }
+// the same findings for GitHub code scanning, IDE viewers and other tools
+function sarif(a) {
+  const LV = { Critical: 'error', High: 'error', Medium: 'warning', Low: 'note' }, NUM = { Critical: '9.5', High: '8.0', Medium: '5.5', Low: '2.0' }, o = open(a);
+  const places = v => [...v.e.matchAll(CITE)].flatMap(m => { const h = find(m[1]); return h.length === 1 ? [{ physicalLocation: { artifactLocation: { uri: encodeURI(h[0]) }, ...(+m[2] ? { region: { startLine: +m[2] } } : {}) } }] : []; });
+  const log = { $schema: 'https://json.schemastore.org/sarif-2.1.0.json', version: '2.1.0', runs: [{ tool: { driver: { name: 'security-audit', rules: o.map(v => ({ id: v.id, shortDescription: { text: title(v.id) }, properties: { 'security-severity': NUM[v.sev] || '2.0', tags: ['security'] } })) } }, results: o.map(v => ({ ruleId: v.id, level: LV[v.sev] || 'note', message: { text: [title(v.id), v.imp, v.fix].filter(Boolean).join('. ') }, locations: places(v).slice(0, 1), relatedLocations: places(v).slice(1, 10) })) }] };
+  fs.writeFileSync(p('findings.sarif'), JSON.stringify(log, null, 1));
+}
+function dash(b, a) { sarif(a || b); const args = [path.join(__dirname, 'render-dashboard.js'), '--before', p('before.tsv'), ...(a ? ['--after', p('after.tsv')] : []), '--manual', p('manual-all.tsv'), '--project', name, '--lang', lang, '--date', st.date, '--meta', `${st.branch} @ ${st.head} · ${st.stack}`, '--out', path.join(OUT, `${st.date}-dashboard.html`)]; const r = spawnSync(process.execPath, args, { encoding: 'utf8' }); if (r.status) console.error(r.stderr); }
 const files = n => [`${st.date}-dashboard.html`, `${st.date}-${n}.md`, `${st.date}-3-manual-actions.md`].map(f => '- ' + path.join(OUT, f)).join('\n');
 
 const { m: V, errs } = verdicts('verdicts.tsv'), draft = Object.fromEntries(read('draft.tsv').map(r => [r[0], row(r)]));
@@ -115,6 +142,8 @@ if (cmd === 'status') {
   const now = spawnSync('git', ['-C', ROOT, 'branch', '--show-current'], { encoding: 'utf8' }).stdout.trim();
   console.log(`run ${st.date} · audited ${st.branch}@${st.head} · now on ${now || '-'} · phase: ${phase}\nundecided (${missing.length}): ${missing.join(' ') || '-'}`);
   if (waiting().length) console.log(`waiting for the user's answer, do not fix these controls yet:\n${askList(waiting())}`);
+  if (st.commit && fs.existsSync(p('before.tsv'))) { const r = spawnSync('git', ['-C', ROOT, 'diff', '--name-only', st.commit], { encoding: 'utf8' }), ch = new Set((r.stdout || '').split('\n').filter(Boolean).map(f => path.posix.basename(f))), src = fs.existsSync(p('after.tsv')) ? 'after.tsv' : 'before.tsv', old = open(read(src).map(row)).filter(v => [...v.e.matchAll(CITE)].some(m => ch.has(path.posix.basename(m[1])))).map(v => v.id);
+    if (r.status) console.log('the audited commit is not in this git history: scan again before fixing'); else if (old.length) console.log(`code changed since the audit under these open findings, read it again before fixing: ${old.join(' ')}`); }
   if (missing.length && fs.existsSync(p('before.tsv'))) console.log('(those are marked "Not reviewed" in the report)');
   if (fs.existsSync(p('before.tsv'))) { const b = read('before.tsv').map(row), a = verdicts('after-verdicts.tsv').m; console.log('open and not re-checked yet: ' + (open(b).filter(v => v.type !== 'MANUAL' && !a[v.id]).map(v => `${v.id}(b${v.b})`).join(' ') || '-')); const part = open(b.map(v => a[v.id] ? { ...v, ...a[v.id], b: a[v.id].b || v.b } : null).filter(Boolean)); if (part.length) console.log('worked on but still open: ' + part.map(v => `${v.id}(${v.s})`).join(' ')); }
   process.exit(0);
@@ -122,7 +151,7 @@ if (cmd === 'status') {
 if (cmd === 'before') {
   const notRead = [];
   for (const v of Object.values(V)) if (v.s === 'PASS' && TRACE.includes(byId[v.id].topic) && basis(v) === 'pattern') { notRead.push(v.id); V[v.id] = { ...v, s: 'MANUAL', e: `Not reviewed: PASS was claimed from ${v.e || 'no location'}, but that code was not read in this run and no test was named` }; }
-  if (errs.length) { console.error('Fix verdicts.tsv first:\n- ' + errs.join('\n- ')); process.exit(2); }
+  errs.push(...unchallenged(), ...independent(CONTROLS.map(c => V[c.id] || draft[c.id]).filter(Boolean))); if (errs.length) { console.error('Fix verdicts.tsv first:\n- ' + errs.join('\n- ')); process.exit(2); }
   if (missing.length && !process.argv.includes('--allow-missing')) { console.error(`Still undecided (${missing.length}): ${missing.join(' ')}\nAdd them to verdicts.tsv, or pass --allow-missing to mark them "Not reviewed in this pass".`); process.exit(2); }
   const all = CONTROLS.map(c => enrich(V[c.id] || draft[c.id] || { id: c.id, s: 'MANUAL', sev: '—', e: 'Not reviewed in this pass', imp: '', fix: '', type: '', b: '' }));
   for (const v of all) if (['FAIL', 'PARTIAL'].includes(v.s) && v.type !== 'MANUAL' && !v.b) v.b = String(TOPIC_BATCH[byId[v.id].topic] || 6);
@@ -142,7 +171,11 @@ if (cmd === 'before') {
 }
 if (cmd === 'after') {
   const b = read('before.tsv').map(row); if (!b.length) { console.error('No before.tsv: run "report.js before" first'); process.exit(1); }
-  const { m: A, errs: e2 } = verdicts('after-verdicts.tsv'); for (const q of waiting()) for (const id of q.ids) if (A[id] && A[id].s === 'PASS') e2.push(`${id}: marked fixed, but the user has not answered: ${q.q}`); if (e2.length) { console.error('Fix after-verdicts.tsv first:\n- ' + e2.join('\n- ')); process.exit(2); }
+  const { m: A, errs: e2 } = verdicts('after-verdicts.tsv'); for (const q of waiting()) for (const id of q.ids) if (A[id] && A[id].s === 'PASS') e2.push(`${id}: marked fixed, but the user has not answered: ${q.q}`); 
+  const fx = effects(), told = new Set(fx.flatMap(x => x.ids)); for (const v of b) if (['FAIL', 'PARTIAL'].includes(v.s) && v.type !== 'MANUAL' && A[v.id] && A[v.id].s === 'PASS' && SERIOUS.includes(byId[v.id].topic) && !told.has(v.id)) e2.push(`${v.id}: say in effects.tsv what this fix changes for people: Controls  Who  WhatChanges  Step ("nobody" and "only the attacker is refused" is a fine answer when you checked the callers)`);
+  const fixed = b.filter(v => ['FAIL', 'PARTIAL'].includes(v.s) && v.type !== 'MANUAL' && A[v.id] && A[v.id].s === 'PASS'), seenBy = TEAM.fixChecks(ROOT, D), okd = fixed.filter(v => (seenBy[v.id] || {}).d === 'closed' && /\.\w+:\d+/.test(seenBy[v.id].why));
+  for (const v of fixed) if (seenBy[v.id] && seenBy[v.id].d !== 'closed') e2.push(`${v.id}: the independent reviewer says "${seenBy[v.id].d}" (${seenBy[v.id].why}). Fix it and run "team.js patch" again, or mark it PARTIAL`);
+  if (e2.length) { console.error('Fix after-verdicts.tsv first:\n- ' + e2.join('\n- ')); process.exit(2); }
   const chk = fs.existsSync(p('verify.json')) ? JSON.parse(fs.readFileSync(p('verify.json'), 'utf8')) : {}, refused = [];
   const all = b.map(v => { const mach = chk[v.id], a = A[v.id]; let n = a ? { ...v, ...a, imp: a.imp || v.imp, fix: a.fix || v.fix, type: a.type || v.type, b: a.b || v.b } : { ...v };
     if (a && a.s === 'PASS' && v.s !== 'PASS' && mach && ['FAIL', 'PARTIAL'].includes(mach.s)) { refused.push(v.id); n = { ...v, s: mach.s, sev: mach.sev, e: mach.e }; }     // a claim never beats the re-run check
@@ -152,10 +185,12 @@ if (cmd === 'after') {
   const g = (...x) => spawnSync('git', ['-C', ROOT, ...x], { encoding: 'utf8' }).stdout.trim(), base = st.base || st.commit, commits = base ? g('log', '--oneline', `${base}..HEAD`) : '', stat = base ? g('diff', '--shortstat', base, '--', '.', ':!security-reports') : '';
   const notes = fs.existsSync(p('after-notes.md')) ? '\n' + fs.readFileSync(p('after-notes.md'), 'utf8').trim() + '\n' : '';
   const sum = `| | ${L('قبل | بعد', 'Before | After')} |\n|---|---|---|\n| ${L('الالتزام', 'Compliance')} | ${pct(cb)}% | **${pct(ca)}%** |\n| Critical | ${sb[0]} | ${sa[0]} |\n| High | ${sb[1]} | ${sa[1]} |\n| Medium | ${sb[2]} | ${sa[2]} |\n| Low | ${sb[3]} | ${sa[3]} |`;
+  const second = fixed.length ? L(`الإصلاحات اللي راجعها طرف مستقل: ${okd.length} من ${fixed.length}`, `Fixes checked independently: ${okd.length} of ${fixed.length}`) + '\n\n' : '';
+  const felt = fx.length ? `**${L('إيه اللي هيتغير على الناس', 'What changes for people')}:**\n${fx.map(x => `- ${x.who}: ${x.what} (${x.ids.join(', ')})${x.step ? ` — ${L('قبل النشر', 'before deployment')}: ${x.step}` : ''}`).join('\n')}\n` : '';
   const left = open(all), unproved = chg.filter(v => v.s === 'PASS' && v.k === 'pattern' && TRACE.includes(byId[v.id].topic)).map(v => v.id);
-  fs.writeFileSync(path.join(OUT, `${st.date}-2-after.md`), `# ${L('تقرير الأمان: بعد الإصلاح', 'Security report: after')} — ${name}\n\n${L('الفرع', 'Branch')}: ${g('branch', '--show-current')} @ ${g('rev-parse', '--short', 'HEAD')} · ${stat}\n\n${sum}\n\n**${L('التعديلات مابتحميش الموقع غير بعد النشر.', 'Nothing here protects production until it is deployed.')}**\n${notes}\n## ${L('اللي اتغيّر', 'Changed')}\n\n| ID | ${L('المعيار | قبل | بعد | الدليل', 'Control | Before | After | Evidence')} |\n|---|---|---|---|---|\n${chg.map(v => `| ${v.id} | ${title(v.id)} | ${SN[old[v.id].s]} | ${shownStatus(v)} | ${cell(v.e)} |`).join('\n') || '| - | - | - | - | - |'}\n\n## ${L('اللي لسه مفتوح', 'Still open')}\n\n${findings(all) || '-'}\n${commits ? `\n## Commits\n\n${commits.split('\n').map(z => '- ' + z).join('\n')}\n` : ''}\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(b, all)}\n`);
+  fs.writeFileSync(path.join(OUT, `${st.date}-2-after.md`), `# ${L('تقرير الأمان: بعد الإصلاح', 'Security report: after')} — ${name}\n\n${L('الفرع', 'Branch')}: ${g('branch', '--show-current')} @ ${g('rev-parse', '--short', 'HEAD')} · ${stat}\n\n${sum}\n\n${second}**${L('التعديلات مابتحميش الموقع غير بعد النشر.', 'Nothing here protects production until it is deployed.')}**\n${notes}${felt ? '\n' + felt : ''}\n## ${L('اللي اتغيّر', 'Changed')}\n\n| ID | ${L('المعيار | قبل | بعد | الدليل', 'Control | Before | After | Evidence')} |\n|---|---|---|---|---|\n${chg.map(v => `| ${v.id} | ${title(v.id)} | ${SN[old[v.id].s]} | ${shownStatus(v)} | ${cell(v.e)} |`).join('\n') || '| - | - | - | - | - |'}\n\n## ${L('اللي لسه مفتوح', 'Still open')}\n\n${findings(all) || '-'}\n${commits ? `\n## Commits\n\n${commits.split('\n').map(z => '- ' + z).join('\n')}\n` : ''}\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(b, all)}\n`);
   dash(b, all); st.phase = 'after'; st.base = base; st.commit = g('rev-parse', 'HEAD') || st.commit; fs.writeFileSync(p('state.json'), JSON.stringify({ ...st, done: true }, null, 1));
-  console.log(`${sum}\n\n${refused.length ? L('⚠ اتقال إنها اتصلحت لكن الماسح لسه شايفها', '⚠ Claimed fixed but the scanner still finds them') + ': ' + refused.join(', ') + '\n\n' : ''}${unproved.length ? L('⚠ اتصلحت من غير اختبار ومن غير ما الكود يتقري تاني بعد التعديل', '⚠ Fixed, but neither tested nor read again after the edit') + ': ' + unproved.join(', ') + '\n\n' : ''}**${L('لسه مفتوح', 'Still open')} (${left.length}):**\n${left.slice(0, 12).map(v => `- ${v.id} (${v.sev}, ${v.type}): ${v.imp || title(v.id) + ' — ' + SN[v.s]}`).join('\n') || '-'}${left.length > 12 ? `\n- +${left.length - 12}: ${left.slice(12).map(v => v.id).join(', ')}` : ''}\n\n**${L('على الفريق النهارده', 'For the team today')}:**\n${man.filter(r => r[0] === 'today').slice(0, 6).map(r => `- ${r[1]} (${r[3]})`).join('\n') || '-'}\n\n${files('2-after')}`);
+  console.log(`${sum}\n\n${second}${refused.length ? L('⚠ اتقال إنها اتصلحت لكن الماسح لسه شايفها', '⚠ Claimed fixed but the scanner still finds them') + ': ' + refused.join(', ') + '\n\n' : ''}${unproved.length ? L('⚠ اتصلحت من غير اختبار ومن غير ما الكود يتقري تاني بعد التعديل', '⚠ Fixed, but neither tested nor read again after the edit') + ': ' + unproved.join(', ') + '\n\n' : ''}${felt ? felt + '\n' : ''}**${L('لسه مفتوح', 'Still open')} (${left.length}):**\n${left.slice(0, 12).map(v => `- ${v.id} (${v.sev}, ${v.type}): ${v.imp || title(v.id) + ' — ' + SN[v.s]}`).join('\n') || '-'}${left.length > 12 ? `\n- +${left.length - 12}: ${left.slice(12).map(v => v.id).join(', ')}` : ''}\n\n**${L('على الفريق النهارده', 'For the team today')}:**\n${man.filter(r => r[0] === 'today').slice(0, 6).map(r => `- ${r[1]} (${r[3]})`).join('\n') || '-'}\n\n${files('2-after')}`);
   process.exit(0);
 }
 console.error('usage: node report.js status|before|after <project> [--lang ar|en] [--allow-missing]'); process.exit(64);

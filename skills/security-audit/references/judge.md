@@ -4,9 +4,19 @@
 
 **Follow a guard to its effect.** Finding the `if` is half the work. For each login, permission or payment guard check: which exact value does the caller really send, and does it match, letter case included (client id, role, scope, header)? Which setting turns it on, and what is its value in production? What happens to a caller who does not match: refused, or simply not checked? Can the same effect be reached by another grant type, client, route or method? A guard on a value that no caller ever sends is dead code: FAIL.
 
-**Argue the other side of each FAIL** for a moment: which guard might you have missed? Internal-only or admin-only lowers the severity; it does not remove the finding.
+**Four questions** before a finding is written, each answered with a `file:line`:
+1. *Is it there?* The code does this today, not only its comment, name or an old version.
+2. *Does it run in production?* Dev tools, tests and code nothing can switch on do not count. A real secret counts wherever it lies.
+3. *Who gets there?* Name the person: visitor, customer, limited staff, partner. An admin doing admin work is not an attacker; staff limited to one task are, for everything beyond it. Follow every route, not only the first.
+4. *What do they gain* that they could not do before? A missing second layer is no hole when the first one stops this attack and you read it.
 
-**Severity.** Critical = no login needed (or any customer) and decisive damage: accounts, money, all customers' data, valid production secrets. High = crosses a real boundary (customer → admin, one customer → another). Medium = needs extra conditions. Low = headers, cookie flags, verbose errors, enumeration alone. "Only if several assumptions hold" is never High.
+Drop a finding only because of a protection you found and read, never because "the framework probably handles it". Internal-only or admin-only lowers the severity; it does not remove the finding.
+
+**Settings together.** Two harmless settings can switch a protection off between them. For each guard, write down every setting its condition reads, then try the combinations a real server could have: which one skips the check, or leaves another route to the same data? Look at values overridden by a later file or environment variable, empty or zero limits, and a feature that is off while its route still answers. A switch that says plainly what it disables is not a finding unless production uses it.
+
+**Before login.** List what a visitor can reach without an account and ask what needs to be there. Anything that parses files, calls a paid service, or does heavy work before login, and that no visitor screen uses, belongs behind login.
+
+**Severity.** Critical = no login needed (or any customer) and decisive damage: accounts, money, all customers' data, valid production secrets. High = crosses a real boundary (customer → admin, one customer → another). Medium = needs extra conditions. Low = headers, cookie flags, verbose errors, enumeration alone. Decide it from two things: how hard it is to do, and the worst it leads to. Between two levels take the lower; doubt belongs in Confidence, not in Severity. "Only if several assumptions hold" is never High.
 
 **Confidence** (last column): `proved` = a test or run showed it, `traced` = input, path, control (or its absence) and effect all read in code, `pattern` = scanner match only.
 
