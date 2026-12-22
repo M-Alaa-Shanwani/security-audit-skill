@@ -33,12 +33,14 @@ Open Claude Code in your project, in a new session:
 
 | Command | What it does |
 |---|---|
-| `/security-audit` | Audits, writes the reports, then asks what to fix |
+| `/security-audit` | Audits, reads the riskiest methods, writes the reports, then asks what to fix |
 | `/security-audit deep` | The same, and reviews every reachable method and reads the sensitive files in full. Takes longer and uses more quota |
 | `/security-audit full` | `deep`, then fixes and checks again without stopping to ask |
 | `/security-audit fix` | Continues fixing from existing reports |
 | `/security-audit quick` | Automatic checks only |
 | `/security-audit diff` | Reviews the current branch before a merge, including protections it removed |
+| `/security-audit live http://localhost:<port>` | Tries your running application on your own machine, with a test database: what is open, what a customer can reach, whether customers can read each other's records |
+| `/security-audit server` | Gives you a read-only script for your Windows/IIS server and reviews its result |
 | `/security-audit logs <path>` | Looks for attack patterns in log files |
 | `/security-audit triage <file>` | Checks another scanner's findings (SARIF) against the code: real, false alarm or unsure |
 | `/security-audit guard` | Adds rules for AI assistants and warnings on edits and commits |
@@ -73,7 +75,7 @@ Scripts do the scanning and the reports, so an audit stays short. Helper agents 
 ## Limits
 
 - No tool finds every vulnerability. Controls and methods that were not reviewed are marked that way, and each pass says whether it was tested, read, or only matched by a pattern.
-- Fixes go to a new branch as local commits. The skill is instructed not to push, deploy, connect to a database or call a live server.
+- Fixes go to a new branch as local commits. The skill is instructed not to push, deploy, connect to a database or call a live server. `live` works only on `localhost` and refuses settings that name a database on another server.
 - It does not add bots, CI workflows or hooks (such as Dependabot) unless you ask for them or confirm.
 - A fix that could lock out staff, an app or a partner waits for your answer, also with `full`. Answers are remembered in later audits.
 - Secret values are masked; reports name the file and line.
@@ -82,7 +84,7 @@ Scripts do the scanning and the reports, so an audit stays short. Helper agents 
 ## Test
 
 ```sh
-node --test tests/skill.test.mjs
+node --test tests/skill.test.mjs tests/live.test.mjs
 ```
 
 ## Contributing

@@ -13,7 +13,7 @@
 // manual.tsv (optional extra actions): Priority(today|week|planned)  Action  Finding  Owner  Where  DoneWhen
 'use strict';
 const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
-const CONTROLS = require('./controls.js'), TX = require('./texts.js'), METHODS = require('./methods.js'), TEAM = require('./team.js');
+const CONTROLS = require('./controls.js'), TX = require('./texts.js'), METHODS = require('./methods.js'), TEAM = require('./team.js'), LIVE = require('./live.js');
 const [cmd, proj] = process.argv.slice(2), li = process.argv.indexOf('--lang'), lang = li > 0 ? process.argv[li + 1] : 'ar', ar = lang === 'ar', L = (a, e) => ar ? a : e;
 const outArg = process.argv.find(a => a.startsWith('--out=')), ROOT = path.resolve(proj || '.'), D = outArg ? path.resolve(outArg.slice(6)) : path.join(ROOT, 'security-reports', 'data'), OUT = path.dirname(D);
 const p = f => path.join(D, f), st = JSON.parse(fs.existsSync(p('state.json')) ? fs.readFileSync(p('state.json'), 'utf8') : '{}');
@@ -54,7 +54,9 @@ function find(ref) {
   return tree.filter(f => ('/' + f).endsWith('/' + ref));
 }
 const textOf = f => texts[f] ??= fs.existsSync(path.join(ROOT, f)) ? fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\uFEFF/, '') : '';
+let liveOk;
 function basis(v) {
+  if (v.c === 'proved' && /\blive\.tsv\b/.test(v.e) && (liveOk ??= LIVE.current(ROOT, D))) return 'tested';
   const refs = [...v.e.matchAll(CITE)].map(m => ({ hit: find(m[1]), a: +m[2] || 0, b: +m[3] || +m[2] || 0 }));
   if (v.c === 'proved' && refs.some(r => r.hit.some(f => /(^|\/)(tests?|e2e|specs?|__tests__)\/|\.(spec|test)\.[a-z]+$|Tests?\.\w+$|\.Tests?\//i.test(f)))) return 'tested';
   const own = refs.filter(r => r.a); if (!own.length) return 'pattern';
@@ -63,6 +65,8 @@ function basis(v) {
   return own.every(r => r.hit.some(full)) ? 'read' : 'lines';
 }
 const basisCount = a => { const n = {}; for (const v of a) if (v.s === 'PASS') n[v.k || 'pattern'] = (n[v.k || 'pattern'] || 0) + 1; return Object.keys(BASIS).filter(k => n[k]).map(k => `${BASIS[k]} ${n[k]}`).join(' · '); };
+// how much of the compliance number somebody really checked
+const firm = a => { const c = cnt(a), d = c.PASS + c.PARTIAL + c.FAIL; return d ? Math.round(a.filter(v => v.s === 'PASS' && v.k && v.k !== 'pattern').length * 100 / d) : 0; };
 const shownStatus = v => SN[v.s] + (v.s === 'PASS' ? ` (${BASIS[v.k] || BASIS.pattern})` : '');
 
 // the method review: every reachable method needs a decision, and a hole in a method may not sit under a control marked PASS
@@ -161,7 +165,7 @@ if (cmd === 'before') {
   const batches = Object.keys(BATCH).map(b => [b, code.filter(v => v.b === b)]).filter(x => x[1].length);
   const plan = `| ${L('الدفعة | المحتوى | المعايير', 'Batch | Content | Controls')} |\n|---|---|---|\n` + batches.map(([b, v]) => `| ${b} | ${BATCH[b][ar ? 0 : 1]} | ${v.map(z => z.id).join(', ')} |`).join('\n');
   const skipped = all.filter(v => /Not reviewed/.test(v.e)).length;
-  const sum = `**${L('الالتزام', 'Compliance')}: ${pct(c)}%** — ${STS.map(z => `${SN[z]} ${c[z]}`).join(' · ')}\n${L('الثغرات المفتوحة', 'Open findings')}: ${SEV.map((z, i) => `${z} ${s[i]}`).join(' · ')}${c.PASS ? `\n${L('المتطبق اتحكم عليه بناءً على', 'What the passes rest on')}: ${basisCount(all)}` : ''}${mr.line ? '\n' + mr.line : ''}`;
+  const sum = `**${L('الالتزام', 'Compliance')}: ${pct(c)}%** — ${STS.map(z => `${SN[z]} ${c[z]}`).join(' · ')}\n${L('المتأكدين منه باختبار أو بقراية الكود', 'Confirmed by a test or by reading')}: ${firm(all)}%\n${L('الثغرات المفتوحة', 'Open findings')}: ${SEV.map((z, i) => `${z} ${s[i]}`).join(' · ')}${c.PASS ? `\n${L('المتطبق اتحكم عليه بناءً على', 'What the passes rest on')}: ${basisCount(all)}` : ''}${mr.line ? '\n' + mr.line : ''}`;
   fs.writeFileSync(path.join(OUT, `${st.date}-1-before.md`), `# ${L('تقرير الأمان: قبل الإصلاح', 'Security report: before')} — ${name}\n\n${st.date} · ${st.branch} @ ${st.head}${st.dirty ? ` (+${st.dirty} ${L('ملف غير محفوظ في git', 'uncommitted files')})` : ''} · ${st.stack}\n\n${sum}\n\n${L('النسبة = المتطبق ÷ (المتطبق + الجزئي + مش متطبق). اليدوي وما لا ينطبق بره الحساب.', 'Compliance = pass / (pass + partial + fail). Manual and N/A are excluded.')}${skipped ? `\n\n**${L('مااتراجعش في الجولة دي', 'Not reviewed in this pass')}: ${skipped}**` : ''}\n\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(all)}\n\n## ${L('الثغرات', 'Findings')}\n\n${findings(all)}\n## ${L('مراجعة الـ methods', 'Method review')}\n\n${mr.md}\n${questions().length ? `## ${L('أسئلة قبل الإصلاح', 'Questions before fixing')}\n\n${askList(questions())}\n\n` : ''}## ${L('خطة الإصلاح (لسه متنفذتش)', 'Fix plan (nothing applied yet)')}\n\n${plan}\n\n## ${L('كل المعايير', 'All controls')}\n\n| ID | ${L('المعيار | الحالة | الخطورة | الدليل', 'Control | Status | Severity | Evidence')} |\n|---|---|---|---|---|\n${all.map(v => `| ${v.id} | ${title(v.id)} | ${shownStatus(v)} | ${v.sev} | ${cell(v.e)} |`).join('\n')}\n\n${L('جرد الـ endpoints', 'Endpoint inventory')}: \`data/endpoints.txt\` · ${L('المكتبات', 'Packages')}: \`data/packages.tsv\`\n`);
   dash(all); st.done = true; st.phase = 'before'; fs.writeFileSync(p('state.json'), JSON.stringify(st, null, 1));
   if (mr.gone.length) console.log(`(ignored in methods-review.tsv, no such method now: ${mr.gone.slice(0, 10).join(', ')})\n`);
@@ -184,7 +188,7 @@ if (cmd === 'after') {
   save('after.tsv', all); const man = manual(all, b), cb = cnt(b), ca = cnt(all), sb = sevs(b), sa = sevs(all), chg = all.filter((v, i) => v.s !== b[i].s), old = Object.fromEntries(b.map(v => [v.id, v]));
   const g = (...x) => spawnSync('git', ['-C', ROOT, ...x], { encoding: 'utf8' }).stdout.trim(), base = st.base || st.commit, commits = base ? g('log', '--oneline', `${base}..HEAD`) : '', stat = base ? g('diff', '--shortstat', base, '--', '.', ':!security-reports') : '';
   const notes = fs.existsSync(p('after-notes.md')) ? '\n' + fs.readFileSync(p('after-notes.md'), 'utf8').trim() + '\n' : '';
-  const sum = `| | ${L('قبل | بعد', 'Before | After')} |\n|---|---|---|\n| ${L('الالتزام', 'Compliance')} | ${pct(cb)}% | **${pct(ca)}%** |\n| Critical | ${sb[0]} | ${sa[0]} |\n| High | ${sb[1]} | ${sa[1]} |\n| Medium | ${sb[2]} | ${sa[2]} |\n| Low | ${sb[3]} | ${sa[3]} |`;
+  const sum = `| | ${L('قبل | بعد', 'Before | After')} |\n|---|---|---|\n| ${L('الالتزام', 'Compliance')} | ${pct(cb)}% | **${pct(ca)}%** |\n| ${L('المتأكدين منه باختبار أو بقراية الكود', 'Confirmed by a test or by reading')} | ${firm(b)}% | ${firm(all)}% |\n| Critical | ${sb[0]} | ${sa[0]} |\n| High | ${sb[1]} | ${sa[1]} |\n| Medium | ${sb[2]} | ${sa[2]} |\n| Low | ${sb[3]} | ${sa[3]} |`;
   const second = fixed.length ? L(`الإصلاحات اللي راجعها طرف مستقل: ${okd.length} من ${fixed.length}`, `Fixes checked independently: ${okd.length} of ${fixed.length}`) + '\n\n' : '';
   const felt = fx.length ? `**${L('إيه اللي هيتغير على الناس', 'What changes for people')}:**\n${fx.map(x => `- ${x.who}: ${x.what} (${x.ids.join(', ')})${x.step ? ` — ${L('قبل النشر', 'before deployment')}: ${x.step}` : ''}`).join('\n')}\n` : '';
   const left = open(all), unproved = chg.filter(v => v.s === 'PASS' && v.k === 'pattern' && TRACE.includes(byId[v.id].topic)).map(v => v.id);

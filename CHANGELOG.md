@@ -2,6 +2,17 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [1.3.0] - 2026-12-22
+
+### Added
+- `live <localhost url>`: tries the running application on this machine. Shows what is open without login, what an ordinary customer can reach, whether one customer can read another's records, whether another spelling of an address skips the login, and how many password guesses are possible. It refuses other machines and settings that name a database on another server, and sends nothing that changes data.
+- `server`: a read-only script the user runs on a Windows/IIS server; the audit reads its result.
+- The reports and the dashboard show how much of the compliance number was confirmed by a test or by reading.
+- Questions for SignalR, OAuth, payment callbacks, AI features, multi-tenant data, storage rules and simultaneous requests.
+
+### Changed
+- The plain audit also reads the riskiest methods. Before, only `deep` read methods.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

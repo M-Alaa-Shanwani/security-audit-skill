@@ -42,6 +42,16 @@ Drop a finding only because of a protection you found and read, never because "t
 
 State the invariant and look for the path that breaks it: value is conserved (lines = total = amount paid), a token or coupon is used once, a counter never drops below zero, a status only moves forward. Try each step skipped, repeated, reordered, and with the cart or price changed in between. Check every writer of the same balance, stock or status, including refunds, retries and jobs.
 
+**Parts that need their own questions.** Look only at those the project has.
+- *SignalR / WebSocket:* is the hub itself protected, and each method that joins a group? A client that names its own group or user id listens to others.
+- *OpenIddict / OAuth:* exact redirect addresses, PKCE for apps and SPAs, no password grant for clients that do not need it, refresh tokens that end after a password change, scopes checked by the API and not only issued.
+- *Payment callbacks:* signature over the raw body, compared in constant time; the same event twice; an event for another order, amount or currency; the browser's return page never marks an order as paid.
+- *AI features:* text from customers or documents can steer the model. What it can call or read must be limited to what that customer may do; its answer is untrusted when shown as HTML or put into a query; a spending limit per user.
+- *Multi-tenant:* tenant taken from the login, never from the request; caches, files, jobs and exports carry the tenant too.
+- *Firebase, storage buckets, maps keys:* the rules decide, not the key. Rules that are not in the repository → MANUAL.
+- *Server-side requests to an address from outside* (image from URL, webhook test): allowlist, no internal addresses, checked again after redirects.
+- *Two at once:* the same coupon, refund, stock or code from two requests in the same second.
+
 **Uploads.** Extension taken from the client name (`.aspx`, `.html`, `.svg`) is FAIL; image re-encoding is strong evidence for PASS. ID photos or invoices under `wwwroot` are FAIL for CR-02/FU-02. Check delete and copy paths, not only upload.
 
 **Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Named rate-limit policies protect only endpoints that carry them (`EnableRateLimiting`/`RequireRateLimiting`): check login, OTP and anonymous writes one by one. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor. Also check who escapes the limiter: signed-in callers on login and code routes, the same path with a trailing slash or other case, and the package login routes.

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --test tests/skill.test.mjs
+      - run: node --test tests/skill.test.mjs tests/live.test.mjs
       - name: Package and publish
         env:
           GH_TOKEN: ${{ github.token }}

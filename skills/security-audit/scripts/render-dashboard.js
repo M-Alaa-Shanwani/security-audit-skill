@@ -98,7 +98,7 @@ td.num{font-variant-numeric:tabular-nums;direction:ltr;text-align:center}
 var D = JSON.parse(document.getElementById('data').textContent);
 var AR = D.lang === 'ar';
 var T = AR ? {
-  title:'لوحة تقرير الأمان', before:'قبل', after:'بعد', compliance:'نسبة الالتزام', openCH:'ثغرات Critical + High مفتوحة',
+  title:'لوحة تقرير الأمان', before:'قبل', after:'بعد', compliance:'نسبة الالتزام', firm:'المتأكدين منه باختبار أو قراية', openCH:'ثغرات Critical + High مفتوحة',
   passed:'معايير متطبقة', manualN:'إجراءات يدوية مطلوبة', dist:'توزيع حالة المعايير', cat:'الالتزام حسب الفئة',
   sev:'الثغرات حسب الخطورة (FAIL + PARTIAL)', changes:'المعايير اللي حالتها اتغيرت', controls:'كل المعايير', manual:'الإجراءات اليدوية (تقرير 3)',
   basis:'الأساس', B:{tested:'مختبر',read:'الملف اتقرا كامل',lines:'السطور دي بس اتقرت',pattern:'نمط بس'},
@@ -111,7 +111,7 @@ var T = AR ? {
   S:{PASS:'متطبق',PARTIAL:'جزئي',FAIL:'مش متطبق',MANUAL:'يدوي','N/A':'لا ينطبق'},
   C:{AC:'الصلاحيات',AU:'الدخول والجلسات',IN:'الحقن والمدخلات',XS:'الواجهة / XSS',CR:'التشفير',CF:'الإعدادات',RL:'حدود الاستخدام',FU:'رفع الملفات',BL:'منطق الأعمال والدفع',SC:'المكتبات',LG:'السجلات',OP:'البنية التحتية'}
 } : {
-  title:'Security report dashboard', before:'Before', after:'After', compliance:'Compliance', openCH:'Open Critical + High',
+  title:'Security report dashboard', before:'Before', after:'After', compliance:'Compliance', firm:'Confirmed by test or reading', openCH:'Open Critical + High',
   passed:'Controls passing', manualN:'Manual actions', dist:'Control status distribution', cat:'Compliance by category',
   sev:'Findings by severity (FAIL + PARTIAL)', changes:'Controls whose status changed', controls:'All controls', manual:'Manual actions (report 3)',
   basis:'Basis', B:{tested:'tested',read:'read in full',lines:'cited lines read',pattern:'pattern only'},
@@ -136,6 +136,7 @@ function el(tag, attrs, kids){ var e=document.createElement(tag); if(attrs) for(
   (kids||[]).forEach(function(c){ if(c!=null) e.appendChild(typeof c==='string'?document.createTextNode(c):c); }); return e; }
 function svg(tag, attrs){ var e=document.createElementNS('http://www.w3.org/2000/svg',tag); for(var k in attrs) e.setAttribute(k,attrs[k]); return e; }
 function counts(rows){ var c={}; ST.forEach(function(s){c[s]=0}); rows.forEach(function(r){c[r.Status]++}); return c; }
+function firm(a){ a=a||[]; var c=counts(a), d=c.PASS+c.PARTIAL+c.FAIL, n=a.filter(function(r){return r.Status==='PASS'&&r.Basis&&r.Basis!=='pattern'}).length; return d? Math.round(n*100/d) : 0; }
 function pct(c){ var d=c.PASS+c.PARTIAL+c.FAIL; return d? Math.round(c.PASS*100/d) : null; }
 function sevCounts(rows){ var s={}; SEVS.forEach(function(x){s[x]=0}); rows.forEach(function(r){ if((r.Status==='FAIL'||r.Status==='PARTIAL') && s[r.Severity]!=null) s[r.Severity]++; }); return s; }
 function byCat(rows){ var m={}; CATS.forEach(function(c){ m[c]=counts(rows.filter(function(r){return r.ID.slice(0,2)===c})); }); return m; }
@@ -163,6 +164,7 @@ function kpi(label, vb, va, goodUp, unit){ var v=el('div',{},[el('span',{'class'
   return el('div',{'class':'kpi'},[el('div',{'class':'l',text:label}),v,sub]); }
 app.appendChild(el('div',{'class':'kpis'},[
   kpi(T.compliance, pb, pa, true, '%'),
+  kpi(T.firm, firm(D.before), firm(D.after), true, '%'),
   kpi(T.openCH, sb.Critical+sb.High, sa.Critical+sa.High, false),
   kpi(T.passed, cb.PASS, ca.PASS, true),
   el('div',{'class':'kpi'},[el('div',{'class':'l',text:T.manualN}),el('div',{},[el('span',{'class':'v',text:String(D.manual.length)})])])
