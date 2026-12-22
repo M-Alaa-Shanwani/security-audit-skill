@@ -59,6 +59,12 @@ test('an active rate limiter is left for judgement', () => {
   assert.match(out, /RL-01 Rate limiting/);
 });
 
+test('missing Dependabot is a decision, not a finding to fix', () => {
+  assert.equal(verdict('SC-05'), 'MANUAL');
+  const plan = readFileSync(path.join(root, 'security-reports', readdirSync(path.join(root, 'security-reports')).find(f => f.endsWith('1-before.md'))), 'utf8').split('## Fix plan')[1].split('## All controls')[0];
+  assert.doesNotMatch(plan, /SC-05/);
+});
+
 test('writes the reports and the dashboard', () => {
   assert.equal(report.code, 0, report.out);
   const files = readdirSync(path.join(root, 'security-reports')).join(' ');

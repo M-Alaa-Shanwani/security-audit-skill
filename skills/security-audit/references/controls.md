@@ -245,7 +245,7 @@ Automated scanners miss these; attackers love them. Read the handlers.
 
 **SC-04 CI/CD security.** Pipeline secrets stored in the CI secret store; third-party actions pinned to a version/SHA; no `pull_request_target` running untrusted code.
 
-**SC-05 Automated security scanning** in CI (Dependabot/Renovate, SAST like CodeQL/Semgrep, secret scanning).
+**SC-05 Automated security scanning** in CI (Dependabot/Renovate, SAST like CodeQL/Semgrep, secret scanning). Optional: its absence is the owner's decision (MANUAL), not a finding to fix.
 
 ---
 

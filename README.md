@@ -67,6 +67,7 @@ In `security-reports/`: a dashboard, a report before the fixes, a report after t
 
 - No tool finds every vulnerability. Controls that were not reviewed are marked that way.
 - Fixes go to a new branch as local commits. The skill is instructed not to push, deploy, connect to a database or call a live server.
+- It does not add bots, CI workflows or hooks (such as Dependabot) unless you ask for them or confirm.
 - Secret values are masked; reports name the file and line.
 - The live site is protected only after you deploy the fixes and do the manual actions.
 

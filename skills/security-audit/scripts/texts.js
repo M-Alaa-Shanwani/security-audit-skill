@@ -23,7 +23,6 @@ exports.find = {
 'SC-02':{t:'CODE',b:6,ar:['إصدارات مختلفة بين الأجهزة والسيرفر','ملف قفل واحد بس لكل تطبيق'],en:['Different versions between machines and server','Keep one lock file per app']},
 'SC-03':{t:'MANUAL',b:0,ar:['مفيش تحديثات أمان جديدة للإصدار ده','خطط لترقية لإصدار مدعوم كشغلانة لوحدها'],en:['No more security patches for this version','Plan an upgrade as its own project']},
 'SC-04':{t:'CODE',b:6,ar:['خطوات الـ CI ممكن تتغير من بره','ثبّت الإصدارات بـ SHA'],en:['CI steps can change under you','Pin actions by SHA']},
-'SC-05':{t:'CODE',b:6,ar:['الثغرات الجديدة مش هتتكشف لوحدها','ضيف dependabot.yml وفعّل secret scanning'],en:['New vulnerabilities go unnoticed','Add dependabot.yml and enable secret scanning']},
 'CF-08':{t:'CODE',b:6,ar:['لو الـ container اتخترق، المهاجم root جواه','ضيف USER غير root'],en:['A compromised container gives root inside it','Add a non-root USER']},
 'RL-01':{t:'CODE',b:5,ar:['مفيش حد لعدد الطلبات، فالتخمين والإغراق ممكنين','فعّل UseRateLimiter في الـ pipeline بحدود أشد على الدخول والأكواد'],en:['No request limit is active, so guessing and flooding are possible','Enable UseRateLimiter in the pipeline, with stricter limits on login and codes']},
 'IN-01':{t:'CODE',b:3,ar:['قراية أو تعديل قاعدة البيانات كلها','استخدم parameters'],en:['Full read/write of the database','Use parameters']},
@@ -54,6 +53,7 @@ Object.assign(exports.act,{
 'FU-06':M('week','IT',['منع تشغيل السكريبتات جوه فولدرات الرفع','IIS → Handler Mappings (Read)','ملف aspx جوه الفولدر مايشتغلش'],['Block script execution in upload folders','IIS → Handler Mappings (Read)','An .aspx there does not run']),
 'FU-04':M('planned','IT + Management',['قرار: هل ملفات الزوار محتاجة فحص فيروسات','السيرفر','القرار متاخد'],['Decide on antivirus scanning of visitor uploads','Server','Decision made']),
 'LG-04':M('planned','IT',['تنبيه عند زيادة الدخول الفاشل أو أخطاء 500','نظام المراقبة','التنبيه متجرّب'],['Alert on failed-login and 500 spikes','Monitoring','Alert tested']),
+'SC-05':M('planned','Dev + Management',['قرار: هل عايزين فحص تلقائي للمكتبات والأسرار؟ Dependabot بيفتح branches وPRs كتير، وممكن الاكتفاء بتنبيهات الأمان من غير PRs','GitHub → Settings → Code security','القرار متاخد'],['Decide whether you want automated package and secret scanning. Dependabot version updates open many branches and PRs; security alerts alone open none','GitHub → Settings → Code security','Decision made']),
 'LG-10':M('planned','IT',['تنبيه على أدوات الهجوم والأدمن الجديد','WAF / logs','التنبيه متجرّب'],['Alert on attack tools and new admins','WAF / logs','Alert tested']),
 'CF-10':M('planned','IT',['تحديد المشاريع اللي على نفس سيرفر قاعدة البيانات أو نفس الـ login','SQL Server','login منفصل لكل مشروع'],['List projects sharing the DB server or login','SQL Server','One login per project']),
 });

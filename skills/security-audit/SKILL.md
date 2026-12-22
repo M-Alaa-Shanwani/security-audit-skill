@@ -25,6 +25,7 @@ Scripts do the scanning, scoring and report writing. You do only what needs judg
 ## Rules
 - Until the user approves fixes (or typed `full`/`fix`), create files only in `security-reports/`.
 - Never connect to a database, run migrations or call a live server. What needs that is an action for the team.
+- Never add bots, CI workflows, scheduled jobs or hooks (Dependabot, Renovate…) unless the user asked for that one by name or confirmed it; `full` and "all" do not cover them.
 - Never print secret values. Read code with `scan.js read` (it masks them), never `cat` a config file.
 - Do not load other skills, start subagents, or read whole files. Do not hand-write reports.
 

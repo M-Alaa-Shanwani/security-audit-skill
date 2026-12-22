@@ -2,6 +2,8 @@
 
 Smallest change that closes the finding. No refactors, renames or formatting. New problems you notice are reported, not silently changed. Never invent, rotate or print a secret.
 
+**Nothing that keeps running afterwards without a yes.** Do not add Dependabot, Renovate, CI workflows, scheduled jobs, git hooks or scanners as part of a fix, not even with `full` or "fix all". Add one only when the user asks for it by name, or says yes after you name it and what it will do (Dependabot version updates open many branches and pull requests, repeated on schedule).
+
 ## Patterns
 | Finding | Change |
 |---|---|
