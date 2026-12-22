@@ -1,0 +1,14 @@
+name: security-guardrails
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check changed lines
+        run: node .security/check-changes.js --diff "origin/${{ github.base_ref }}"

@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// Builds every report from small TSV files, so nobody has to write them by hand.
+//   node report.js status <project>            what is still undecided (use it to resume an interrupted run)
+//   node report.js before <project> --lang ar  draft.tsv + verdicts.tsv -> before.tsv, report 1, report 3, dashboard, chat summary
+//   node report.js after  <project> --lang ar  before.tsv + after-verdicts.tsv + verify.json -> after.tsv, report 2, report 3, dashboard
+// verdicts.tsv / after-verdicts.tsv:  ID  Status  Severity  Evidence  Impact  Fix  FixType(CODE|MANUAL|BOTH)  Batch  Confidence(proved|traced|pattern)
+// manual.tsv (optional extra actions): Priority(today|week|planned)  Action  Finding  Owner  Where  DoneWhen
+'use strict';
+const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
+const CONTROLS = require('./controls.js'), TX = require('./texts.js');
+const [cmd, proj] = process.argv.slice(2), li = process.argv.indexOf('--lang'), lang = li > 0 ? process.argv[li + 1] : 'ar', ar = lang === 'ar', L = (a, e) => ar ? a : e;
+const ROOT = path.resolve(proj || '.'), OUT = path.join(ROOT, 'security-reports'), D = path.join(OUT, 'data');
+const p = f => path.join(D, f), st = JSON.parse(fs.existsSync(p('state.json')) ? fs.readFileSync(p('state.json'), 'utf8') : '{}');
+if (!st.date) { console.error('No scan yet. Run: node scan.js <project>'); process.exit(1); }
+const byId = Object.fromEntries(CONTROLS.map(c => [c.id, c])), name = path.basename(ROOT);
+const read = f => fs.existsSync(p(f)) ? fs.readFileSync(p(f), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() && !/^(ID|Priority|#)/.test(l)).map(l => l.split('\t').map(x => x.trim())) : [];
+const STS = ['PASS', 'PARTIAL', 'FAIL', 'MANUAL', 'N/A'], SEV = ['Critical', 'High', 'Medium', 'Low'];
+const LEAK = /(sk-(proj-|ant-)?[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|(Password|Pwd)=[^;*<\s]{4,}|-----BEGIN [A-Z ]*PRIVATE)/;
+function verdicts(file) {
+  const m = {}, errs = [];
+  for (const r of read(file)) {
+    const [id, s0, sev, e, imp, fix, type, batch, conf] = r, s = (s0 || '').toUpperCase().replace(/^NA$/, 'N/A');
+    if (!byId[id]) { errs.push(`unknown ID "${id}"`); continue; } if (!STS.includes(s)) { errs.push(`${id}: bad status "${s0}"`); continue; }
+    if (LEAK.test(r.join(' '))) { errs.push(`${id}: contains a secret value; write the location only`); continue; }
+    if (['FAIL', 'PARTIAL'].includes(s) && !SEV.includes(sev)) errs.push(`${id}: ${s} needs a severity (${SEV.join('/')})`);
+    if (s !== 'MANUAL' && !e) errs.push(`${id}: ${s} needs evidence (file:line)`);
+    m[id] = { id, s, sev: ['FAIL', 'PARTIAL'].includes(s) ? sev : '—', e: e || '', imp: imp || '', fix: fix || '', type: (type || '').toUpperCase(), b: batch || '', c: /^(proved|traced|pattern)$/i.test(conf || '') ? conf.toLowerCase() : 'traced' };
+  }
+  return { m, errs };
+}
+const row = r => ({ id: r[0], s: r[2], sev: r[3] || '—', e: r[4] || '', imp: r[5] || '', fix: r[6] || '', type: r[7] || '', b: r[8] || '', c: r[9] || 'pattern' });
+function enrich(v) { const t = TX.find[v.id]; if (t && ['FAIL', 'PARTIAL'].includes(v.s)) { const x = t[lang] || t.en; v.imp ||= x[0]; v.fix ||= x[1]; v.type ||= t.t; v.b ||= String(t.b || ''); } if (['FAIL', 'PARTIAL'].includes(v.s)) v.type ||= 'CODE'; return v; }
+const title = id => ar ? byId[id].ar : byId[id].en;
+const cnt = a => a.reduce((m, v) => (m[v.s]++, m), { PASS: 0, PARTIAL: 0, FAIL: 0, MANUAL: 0, 'N/A': 0 }), pct = c => { const d = c.PASS + c.PARTIAL + c.FAIL; return d ? Math.round(c.PASS * 100 / d) : 0; };
+const open = a => a.filter(v => ['FAIL', 'PARTIAL'].includes(v.s)).sort((x, y) => SEV.indexOf(x.sev) - SEV.indexOf(y.sev) || (x.s === 'FAIL' ? -1 : 1) - (y.s === 'FAIL' ? -1 : 1)), sevs = a => SEV.map(s => open(a).filter(v => v.sev === s).length);
+const cell = s => String(s).replace(/\|/g, '\\|'), save = (f, a) => fs.writeFileSync(p(f), 'ID\tControl\tStatus\tSeverity\tEvidence\tImpact\tFix\tFixType\tBatch\tConfidence\n' + a.map(v => [v.id, title(v.id), v.s, v.sev, v.e, v.imp, v.fix, v.type, v.b, v.c || ''].join('\t')).join('\n') + '\n');
+const CAT = { AC: ['الصلاحيات', 'Access control'], AU: ['الدخول والجلسات', 'Authentication'], IN: ['الحقن والمدخلات', 'Injection & input'], XS: ['الواجهة', 'Frontend'], CR: ['التشفير', 'Cryptography'], CF: ['الإعدادات', 'Configuration'], RL: ['حدود الاستخدام', 'Resource limits'], FU: ['رفع الملفات', 'File upload'], BL: ['منطق الأعمال والدفع', 'Business logic'], SC: ['المكتبات', 'Supply chain'], LG: ['السجلات', 'Logging'], OP: ['البنية التحتية', 'Infrastructure'] };
+const BATCH = { 1: ['الأسرار والتسريبات', 'Secrets and leaks'], 2: ['الدخول والحسابات', 'Login and accounts'], 3: ['الصلاحيات والمدخلات ورفع الملفات', 'Access, input and uploads'], 4: ['الدفع والأسعار والكوبونات', 'Payments, prices, coupons'], 5: ['الواجهة والهيدرز', 'Frontend and headers'], 6: ['المكتبات والتسجيل', 'Packages and logging'] };
+const SN = { PASS: L('متطبق', 'Pass'), PARTIAL: L('جزئي', 'Partial'), FAIL: L('مش متطبق', 'Fail'), MANUAL: L('يدوي', 'Manual'), 'N/A': L('لا ينطبق', 'N/A') };
+const CONF = { proved: L('مثبتة باختبار أو تشغيل', 'proved by a test or a run'), traced: L('متأكدين من قراية الكود، من غير تشغيل', 'traced by reading the code, not run'), pattern: L('الماسح لقاها بنمط في الكود', 'found by a scanner pattern') };
+const TOPIC_BATCH = { secrets: 1, auth: 2, access: 3, input: 3, upload: 3, money: 4, web: 5, data: 5, supply: 6 };
+
+// an exposed secret or open database stays a job for people after the code is fixed
+const STICKY = ['CF-01', 'CF-09', 'XS-04', 'OP-02', 'AU-12'];
+function manual(a, before) {
+  const pr = ['today', 'week', 'planned'], rows = [];
+  const extra = read('manual.tsv').filter(r => r.length >= 2), told = new Set(extra.flatMap(r => (r[2] || '').match(/[A-Z]{2}-\d\d/g) || []));
+  for (const v0 of a) { if (v0.id === 'CF-07') continue; const was = before && STICKY.includes(v0.id) && before.find(x => x.id === v0.id), v = was && ['FAIL', 'PARTIAL'].includes(was.s) ? { ...v0, s: was.s, e: was.e } : v0; const t0 = TX.act[v.id], t = v.s === 'FAIL' && t0 && t0.fail ? { ...t0.fail, when: ['FAIL'] } : t0; if (v.s === 'MANUAL' && v.fix && !/Not reviewed/.test(v.e)) { if (!told.has(v.id)) rows.push(['week', v.fix, v.id, 'Dev', v.e, '']); } else if (t && t.when.includes(v.s)) { const x = t[lang] || t.en; rows.push([t.p, x[0], v.id, t.o, x[1], x[2]]); } else if (v.s !== 'PASS' && ['MANUAL', 'BOTH'].includes(v.type) && v.fix && !told.has(v.id)) rows.push([v.sev === 'Critical' ? 'today' : v.sev === 'High' ? 'week' : 'planned', v.fix, v.id, 'Dev', v.e, L('المعيار يبقى متطبق في الفحص الجاي', 'The control passes in the next audit')]); }
+  rows.push(...extra);
+  const skipped = a.filter(v => v.s === 'MANUAL' && /Not reviewed/.test(v.e)); if (skipped.length) rows.push(['planned', L('جولة فحص للمعايير اللي مااتراجعتش', 'Review the controls not covered in this pass'), skipped.map(v => v.id).join(', '), 'Dev', '/security-audit', '']);
+  rows.sort((x, y) => pr.indexOf(x[0]) - pr.indexOf(y[0])); fs.writeFileSync(p('manual-all.tsv'), rows.map(r => r.join('\t')).join('\n') + '\n');
+  const T = { today: L('النهارده', 'Today'), week: L('الأسبوع ده', 'This week'), planned: L('مخطط ليها', 'Planned') };
+  let s = `# ${L('إجراءات لازم تتعمل بإيد الفريق', 'Actions for the team')} — ${name}\n\n${L('دي حاجات مايحلهاش تعديل الكود.', 'Code changes cannot do these.')}\n`;
+  for (const k of pr) { const q = rows.filter(r => r[0] === k); if (q.length) s += `\n## ${T[k]}\n\n| ${L('الإجراء | المعيار | المسؤول | فين | يخلص إمتى', 'Action | Control | Owner | Where | Done when')} |\n|---|---|---|---|---|\n` + q.map(r => `| ${[1, 2, 3, 4, 5].map(i => cell(r[i] || '')).join(' | ')} |`).join('\n') + '\n'; }
+  fs.writeFileSync(path.join(OUT, `${st.date}-3-manual-actions.md`), s); return rows;
+}
+function catTable(a, b) { return `| ${L('الفئة', 'Category')} | ${b ? L('قبل | بعد', 'Before | After') : L('الالتزام', 'Compliance')} | ${L('مفتوح', 'Open')} |\n|---|${b ? '---|' : ''}---|---|\n` + Object.keys(CAT).map(k => { const f = z => { const c = cnt(z.filter(v => v.id.startsWith(k))); return c.PASS + c.PARTIAL + c.FAIL ? pct(c) + '%' : '—'; }, now = b || a; return `| ${k} ${CAT[k][ar ? 0 : 1]} | ${b ? f(a) + ' | ' + f(b) : f(a)} | ${open(now).filter(v => v.id.startsWith(k)).length} |`; }).join('\n'); }
+function findings(a) { return open(a).map(v => `### [${v.sev}] ${v.id} — ${title(v.id)} (${SN[v.s]})\n- **${L('فين', 'Where')}:** ${v.e}\n${v.imp ? `- **${L('الأثر', 'Impact')}:** ${v.imp}\n` : ''}- **${L('درجة التأكد', 'Confidence')}:** ${CONF[v.c] || CONF.pattern}\n${v.fix ? `- **${L('الحل', 'Fix')}:** ${v.fix} (${v.type}${v.b ? `, ${L('دفعة', 'batch')} ${v.b}` : ''})\n` : ''}`).join('\n'); }
+function dash(b, a) { const args = [path.join(__dirname, 'render-dashboard.js'), '--before', p('before.tsv'), ...(a ? ['--after', p('after.tsv')] : []), '--manual', p('manual-all.tsv'), '--project', name, '--lang', lang, '--date', st.date, '--meta', `${st.branch} @ ${st.head} · ${st.stack}`, '--out', path.join(OUT, `${st.date}-dashboard.html`)]; const r = spawnSync(process.execPath, args, { encoding: 'utf8' }); if (r.status) console.error(r.stderr); }
+const files = n => [`${st.date}-dashboard.html`, `${st.date}-${n}.md`, `${st.date}-3-manual-actions.md`].map(f => '- ' + path.join(OUT, f)).join('\n');
+
+const { m: V, errs } = verdicts('verdicts.tsv'), draft = Object.fromEntries(read('draft.tsv').map(r => [r[0], row(r)]));
+const missing = CONTROLS.filter(c => !V[c.id] && !draft[c.id]).map(c => c.id);
+
+if (cmd === 'status') {
+  const phase = fs.existsSync(p('after.tsv')) ? 'after report written (remaining batches can still be fixed)' : fs.existsSync(p('before.tsv')) ? 'before report done; fixing not finished' : missing.length ? 'judging' : 'ready for: report.js before';
+  const now = spawnSync('git', ['-C', ROOT, 'branch', '--show-current'], { encoding: 'utf8' }).stdout.trim();
+  console.log(`run ${st.date} · audited ${st.branch}@${st.head} · now on ${now || '-'} · phase: ${phase}\nundecided (${missing.length}): ${missing.join(' ') || '-'}`);
+  if (missing.length && fs.existsSync(p('before.tsv'))) console.log('(those are marked "Not reviewed" in the report)');
+  if (fs.existsSync(p('before.tsv'))) { const b = read('before.tsv').map(row), a = verdicts('after-verdicts.tsv').m; console.log('open and not re-checked yet: ' + (open(b).filter(v => v.type !== 'MANUAL' && !a[v.id]).map(v => `${v.id}(b${v.b})`).join(' ') || '-')); const part = open(b.map(v => a[v.id] ? { ...v, ...a[v.id], b: a[v.id].b || v.b } : null).filter(Boolean)); if (part.length) console.log('worked on but still open: ' + part.map(v => `${v.id}(${v.s})`).join(' ')); }
+  process.exit(0);
+}
+if (cmd === 'before') {
+  if (errs.length) { console.error('Fix verdicts.tsv first:\n- ' + errs.join('\n- ')); process.exit(2); }
+  if (missing.length && !process.argv.includes('--allow-missing')) { console.error(`Still undecided (${missing.length}): ${missing.join(' ')}\nAdd them to verdicts.tsv, or pass --allow-missing to mark them "Not reviewed in this pass".`); process.exit(2); }
+  const all = CONTROLS.map(c => enrich(V[c.id] || draft[c.id] || { id: c.id, s: 'MANUAL', sev: '—', e: 'Not reviewed in this pass', imp: '', fix: '', type: '', b: '' }));
+  for (const v of all) if (['FAIL', 'PARTIAL'].includes(v.s) && v.type !== 'MANUAL' && !v.b) v.b = String(TOPIC_BATCH[byId[v.id].topic] || 6);
+  save('before.tsv', all); const c = cnt(all), s = sevs(all), top = open(all), man = manual(all), code = top.filter(v => v.type !== 'MANUAL');
+  const batches = Object.keys(BATCH).map(b => [b, code.filter(v => v.b === b)]).filter(x => x[1].length);
+  const plan = `| ${L('الدفعة | المحتوى | المعايير', 'Batch | Content | Controls')} |\n|---|---|---|\n` + batches.map(([b, v]) => `| ${b} | ${BATCH[b][ar ? 0 : 1]} | ${v.map(z => z.id).join(', ')} |`).join('\n');
+  const skipped = all.filter(v => /Not reviewed/.test(v.e)).length;
+  const sum = `**${L('الالتزام', 'Compliance')}: ${pct(c)}%** — ${STS.map(z => `${SN[z]} ${c[z]}`).join(' · ')}\n${L('الثغرات المفتوحة', 'Open findings')}: ${SEV.map((z, i) => `${z} ${s[i]}`).join(' · ')}`;
+  fs.writeFileSync(path.join(OUT, `${st.date}-1-before.md`), `# ${L('تقرير الأمان: قبل الإصلاح', 'Security report: before')} — ${name}\n\n${st.date} · ${st.branch} @ ${st.head}${st.dirty ? ` (+${st.dirty} ${L('ملف غير محفوظ في git', 'uncommitted files')})` : ''} · ${st.stack}\n\n${sum}\n\n${L('النسبة = المتطبق ÷ (المتطبق + الجزئي + مش متطبق). اليدوي وما لا ينطبق بره الحساب.', 'Compliance = pass / (pass + partial + fail). Manual and N/A are excluded.')}${skipped ? `\n\n**${L('مااتراجعش في الجولة دي', 'Not reviewed in this pass')}: ${skipped}**` : ''}\n\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(all)}\n\n## ${L('الثغرات', 'Findings')}\n\n${findings(all)}\n## ${L('خطة الإصلاح (لسه متنفذتش)', 'Fix plan (nothing applied yet)')}\n\n${plan}\n\n## ${L('كل المعايير', 'All controls')}\n\n| ID | ${L('المعيار | الحالة | الخطورة | الدليل', 'Control | Status | Severity | Evidence')} |\n|---|---|---|---|---|\n${all.map(v => `| ${v.id} | ${title(v.id)} | ${SN[v.s]} | ${v.sev} | ${cell(v.e)} |`).join('\n')}\n\n${L('جرد الـ endpoints', 'Endpoint inventory')}: \`data/endpoints.txt\` · ${L('المكتبات', 'Packages')}: \`data/packages.tsv\`\n`);
+  dash(all); st.done = true; st.phase = 'before'; fs.writeFileSync(p('state.json'), JSON.stringify(st, null, 1));
+  console.log(`${sum}\n\n**${L('أخطر المشاكل', 'Top risks')}:**\n${top.slice(0, 5).map((v, i) => `${i + 1}. ${v.id} (${v.sev}): ${v.imp || title(v.id) + ' — ' + SN[v.s]}`).join('\n')}\n\n**${L('على الفريق النهارده', 'For the team today')}:**\n${man.filter(r => r[0] === 'today').slice(0, 4).map(r => `- ${r[1]} (${r[3]})`).join('\n') || '-'}\n\n${plan}\n\n${skipped ? L(`مااتراجعش: ${skipped} معيار\n\n`, `Not reviewed: ${skipped} controls\n\n`) : ''}${files('1-before')}`);
+  process.exit(0);
+}
+if (cmd === 'after') {
+  const b = read('before.tsv').map(row); if (!b.length) { console.error('No before.tsv: run "report.js before" first'); process.exit(1); }
+  const { m: A, errs: e2 } = verdicts('after-verdicts.tsv'); if (e2.length) { console.error('Fix after-verdicts.tsv first:\n- ' + e2.join('\n- ')); process.exit(2); }
+  const chk = fs.existsSync(p('verify.json')) ? JSON.parse(fs.readFileSync(p('verify.json'), 'utf8')) : {}, refused = [];
+  const all = b.map(v => { const mach = chk[v.id], a = A[v.id]; let n = a ? { ...v, ...a, imp: a.imp || v.imp, fix: a.fix || v.fix, type: a.type || v.type, b: a.b || v.b } : { ...v };
+    if (a && a.s === 'PASS' && v.s !== 'PASS' && mach && ['FAIL', 'PARTIAL'].includes(mach.s)) { refused.push(v.id); n = { ...v, s: mach.s, sev: mach.sev, e: mach.e }; }     // a claim never beats the re-run check
+    else if (!a && mach && mach.s === 'PASS' && ['FAIL', 'PARTIAL'].includes(v.s)) n = { ...v, s: 'PASS', sev: '—', e: mach.e }; return n; });
+  save('after.tsv', all); const man = manual(all, b), cb = cnt(b), ca = cnt(all), sb = sevs(b), sa = sevs(all), chg = all.filter((v, i) => v.s !== b[i].s), old = Object.fromEntries(b.map(v => [v.id, v]));
+  const g = (...x) => spawnSync('git', ['-C', ROOT, ...x], { encoding: 'utf8' }).stdout.trim(), base = st.base || st.commit, commits = base ? g('log', '--oneline', `${base}..HEAD`) : '', stat = base ? g('diff', '--shortstat', base, '--', '.', ':!security-reports') : '';
+  const notes = fs.existsSync(p('after-notes.md')) ? '\n' + fs.readFileSync(p('after-notes.md'), 'utf8').trim() + '\n' : '';
+  const sum = `| | ${L('قبل | بعد', 'Before | After')} |\n|---|---|---|\n| ${L('الالتزام', 'Compliance')} | ${pct(cb)}% | **${pct(ca)}%** |\n| Critical | ${sb[0]} | ${sa[0]} |\n| High | ${sb[1]} | ${sa[1]} |\n| Medium | ${sb[2]} | ${sa[2]} |\n| Low | ${sb[3]} | ${sa[3]} |`;
+  const left = open(all);
+  fs.writeFileSync(path.join(OUT, `${st.date}-2-after.md`), `# ${L('تقرير الأمان: بعد الإصلاح', 'Security report: after')} — ${name}\n\n${L('الفرع', 'Branch')}: ${g('branch', '--show-current')} @ ${g('rev-parse', '--short', 'HEAD')} · ${stat}\n\n${sum}\n\n**${L('التعديلات مابتحميش الموقع غير بعد النشر.', 'Nothing here protects production until it is deployed.')}**\n${notes}\n## ${L('اللي اتغيّر', 'Changed')}\n\n| ID | ${L('المعيار | قبل | بعد | الدليل', 'Control | Before | After | Evidence')} |\n|---|---|---|---|---|\n${chg.map(v => `| ${v.id} | ${title(v.id)} | ${SN[old[v.id].s]} | ${SN[v.s]} | ${cell(v.e)} |`).join('\n') || '| - | - | - | - | - |'}\n\n## ${L('اللي لسه مفتوح', 'Still open')}\n\n${findings(all) || '-'}\n${commits ? `\n## Commits\n\n${commits.split('\n').map(z => '- ' + z).join('\n')}\n` : ''}\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(b, all)}\n`);
+  dash(b, all); st.phase = 'after'; st.base = base; st.commit = g('rev-parse', 'HEAD') || st.commit; fs.writeFileSync(p('state.json'), JSON.stringify({ ...st, done: true }, null, 1));
+  console.log(`${sum}\n\n${refused.length ? L('⚠ اتقال إنها اتصلحت لكن الماسح لسه شايفها', '⚠ Claimed fixed but the scanner still finds them') + ': ' + refused.join(', ') + '\n\n' : ''}**${L('لسه مفتوح', 'Still open')} (${left.length}):**\n${left.slice(0, 12).map(v => `- ${v.id} (${v.sev}, ${v.type}): ${v.imp || title(v.id) + ' — ' + SN[v.s]}`).join('\n') || '-'}${left.length > 12 ? `\n- +${left.length - 12}: ${left.slice(12).map(v => v.id).join(', ')}` : ''}\n\n**${L('على الفريق النهارده', 'For the team today')}:**\n${man.filter(r => r[0] === 'today').slice(0, 6).map(r => `- ${r[1]} (${r[3]})`).join('\n') || '-'}\n\n${files('2-after')}`);
+  process.exit(0);
+}
+console.error('usage: node report.js status|before|after <project> [--lang ar|en] [--allow-missing]'); process.exit(64);

@@ -1,0 +1,10 @@
+# never published: local eval projects, audit output, browser captures
+evals/
+security-reports/
+.playwright-mcp/
+*-workspace/
+*.log
+.env*
+*.pem
+*.pfx
+*.key

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# security-guardrails pre-commit hook: checks only the staged changes.
+# BLOCK findings stop the commit; warnings are printed. Bypass once (not recommended): SECURITY_GUARD=warn git commit ...
+ROOT="$(git rev-parse --show-toplevel)"
+exec node "$ROOT/.security/check-changes.js" --staged
