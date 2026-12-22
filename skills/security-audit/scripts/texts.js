@@ -25,6 +25,7 @@ exports.find = {
 'SC-04':{t:'CODE',b:6,ar:['خطوات الـ CI ممكن تتغير من بره','ثبّت الإصدارات بـ SHA'],en:['CI steps can change under you','Pin actions by SHA']},
 'SC-05':{t:'CODE',b:6,ar:['الثغرات الجديدة مش هتتكشف لوحدها','ضيف dependabot.yml وفعّل secret scanning'],en:['New vulnerabilities go unnoticed','Add dependabot.yml and enable secret scanning']},
 'CF-08':{t:'CODE',b:6,ar:['لو الـ container اتخترق، المهاجم root جواه','ضيف USER غير root'],en:['A compromised container gives root inside it','Add a non-root USER']},
+'RL-01':{t:'CODE',b:5,ar:['مفيش حد لعدد الطلبات، فالتخمين والإغراق ممكنين','فعّل UseRateLimiter في الـ pipeline بحدود أشد على الدخول والأكواد'],en:['No request limit is active, so guessing and flooding are possible','Enable UseRateLimiter in the pipeline, with stricter limits on login and codes']},
 'IN-01':{t:'CODE',b:3,ar:['قراية أو تعديل قاعدة البيانات كلها','استخدم parameters'],en:['Full read/write of the database','Use parameters']},
 'IN-06':{t:'CODE',b:3,ar:['تشغيل كود على السيرفر','استخدم System.Text.Json من غير أنواع'],en:['Remote code execution','Use System.Text.Json without type names']},
 'IN-07':{t:'CODE',b:3,ar:['قراية ملفات من السيرفر','اقفل DTD'],en:['Server file disclosure','Disable DTD']},

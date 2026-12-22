@@ -8,3 +8,5 @@ security-reports/
 *.pem
 *.pfx
 *.key
+node_modules/
+dist/

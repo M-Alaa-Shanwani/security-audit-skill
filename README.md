@@ -1,46 +1,85 @@
 # Security Audit Skill
 
-A Claude Code skill that audits a project against 100 security controls (OWASP Top 10, ASVS, API Top 10), writes reports and an HTML dashboard in Arabic or English, then fixes what you approve and checks again. Best on ABP / ASP.NET Core + Angular; works on other stacks. On macOS/Linux copy `skills/security-audit` to `~/.claude/skills/`.
+A Claude Code skill that audits a project against **100 security controls** (OWASP Top 10 2025, ASVS 5.0, API Top 10), writes reports and an HTML dashboard in **Arabic or English**, fixes what you approve, and checks again.
 
-skill واحدة لـ Claude Code: بتفحص أمان المشروع على 100 معيار (OWASP Top 10 وASVS وAPI Top 10)، وتطلّع تقارير ولوحة HTML، وبعد موافقتك تصلّح وتعيد الفحص.
+[العربية](README.ar.md) · [Latest release](https://github.com/M-Alaa-Shanwani/security-audit-skill/releases/latest)
 
-## التسطيب
-محتاجة Node.js وgit.
+![Dashboard with sample data](assets/dashboard.png)
+
+*The dashboard above shows sample data, not a real project.*
+
+## Install
+
+Needs Node.js and git.
+
+```sh
+npx skills add M-Alaa-Shanwani/security-audit-skill --skill security-audit --global
+```
+
+Or clone it. On Windows:
+
 ```powershell
 git clone https://github.com/M-Alaa-Shanwani/security-audit-skill.git
 cd security-audit-skill
-.\install.ps1                         # لكل مشاريعك
-.\install.ps1 -Project D:\Path\Repo   # جوه مشروع واحد عشان الفريق كله
+.\install.ps1                         # for all your projects
+.\install.ps1 -Project D:\Path\Repo   # inside one repository, for the whole team
 ```
 
-## الاستخدام
-افتح Claude Code في المشروع (جلسة جديدة) واكتب واحدة من دول:
+On macOS/Linux, copy `skills/security-audit` to `~/.claude/skills/`.
 
-| الأمر | بيعمل إيه |
+## Use
+
+Open Claude Code in your project, in a new session:
+
+| Command | What it does |
 |---|---|
-| `/security-audit` أو "افحص أمان المشروع" | فحص وتقارير، وبعدها يسألك سؤال واحد: نصلّح إيه؟ |
-| `/security-audit full` | فحص وإصلاح وإعادة فحص من غير ما يقف يسأل |
-| `/security-audit fix` | يكمل الإصلاح من التقارير الموجودة |
-| `/security-audit quick` | فحص آلي سريع جدًا |
-| `/security-audit diff` | يراجع تغييرات الفرع الحالي بس قبل الـ merge، ومنها الحمايات اللي اتشالت |
-| `/security-audit logs <path>` | تحليل هجوم من ملفات logs |
-| `/security-audit guard` | قواعد للـ AI وتحذير تلقائي بعد كل تعديل وقبل كل commit |
+| `/security-audit` | Audits, writes the reports, then asks what to fix |
+| `/security-audit full` | Audits, fixes and checks again without stopping to ask |
+| `/security-audit fix` | Continues fixing from existing reports |
+| `/security-audit quick` | Automatic checks only |
+| `/security-audit diff` | Reviews the current branch before a merge, including protections it removed |
+| `/security-audit logs <path>` | Looks for attack patterns in log files |
+| `/security-audit guard` | Adds rules for AI assistants and warnings on edits and commits |
 
-لو الجلسة وقفت (الـ quota خلصت مثلًا)، اكتب `/security-audit` تاني وهتكمل من مكانها.
+If a session stops halfway, run `/security-audit` again and it continues.
 
-## بيطلع إيه (`security-reports/`)
-- `…-dashboard.html`: لوحة الأرقام والمقارنة قبل/بعد
-- `…-1-before.md` و`…-2-after.md`: الثغرات والحلول، واللي اتغيّر واللي لسه مفتوح
-- `…-3-manual-actions.md`: اللي لازم الفريق يعمله بإيده (تغيير أسرار، firewall، …)
+## What it checks
 
-التقارير فيها أماكن الثغرات، فماترفعهاش على repo عام.
+| Area | Examples |
+|---|---|
+| Access | Endpoints open without login, missing permissions, reading other users' records |
+| Login | Brute force, one-time codes, password reset, default admin accounts, token validation |
+| Rate limits | Global limits, login and SMS limits, request and page size, timeouts, real client IP behind a proxy |
+| Money | Payment confirmation, prices from the request, coupons, race conditions |
+| Input and files | SQL and command injection, path traversal, SSRF, uploads |
+| Secrets | Code, configuration, git history, public folders, frontend code |
+| Web | XSS, CSP, CORS, cookies, headers |
+| Packages and CI | Known vulnerabilities, unsupported versions, workflow safety |
+| Operations | A list for your team: firewall, backups, key rotation, WAF |
 
-## الحدود
-- مفيش أداة بتضمن اكتشاف كل الثغرات. اللي مااتراجعش بيتكتب عليه كده.
-- الإصلاح بيبقى على branch جديد بـ commits محلية. مفيش push ولا نشر، ومفيش اتصال بقاعدة البيانات.
-- الموقع مابيتحميش غير بعد النشر وتنفيذ الإجراءات اليدوية.
+It works best on ABP / ASP.NET Core with Angular. On other stacks more of the judgement comes from Claude reading the code and less from the scanner.
 
-## للتطوير
-`skills/security-audit/scripts`: `scan.js` (الفحص والملخص)، `report.js` (التقارير)، `render-dashboard.js` (اللوحة)، `check-changes.js` (التحذير التلقائي)، `controls.js` (المعايير)، `texts.js` (النصوص الجاهزة).
+## What you get
 
-جزء من أفكار التأكد من الثغرات والتحقق من الإصلاح مستوحى من [Strix](https://github.com/usestrix/strix) (Apache-2.0)، ومكتوب هنا بصياغتنا.
+In `security-reports/`: a dashboard, a report before the fixes, a report after them, and a list of actions only people can do. These files say where the holes are, so keep them out of public repositories.
+
+## Limits
+
+- No tool finds every vulnerability. Controls that were not reviewed are marked that way.
+- Fixes go to a new branch as local commits. The skill is instructed not to push, deploy, connect to a database or call a live server.
+- Secret values are masked; reports name the file and line.
+- The live site is protected only after you deploy the fixes and do the manual actions.
+
+## Test
+
+```sh
+node --test tests/skill.test.mjs
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
+
+Some ideas on proving findings and verifying fixes were inspired by [Strix](https://github.com/usestrix/strix) (Apache-2.0) and written here in our own words.
+
+Licensed under the [MIT License](LICENSE).

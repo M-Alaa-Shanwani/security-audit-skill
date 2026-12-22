@@ -22,7 +22,7 @@ State the invariant and look for the path that breaks it: value is conserved (li
 
 **Uploads.** Extension taken from the client name (`.aspx`, `.html`, `.svg`) is FAIL; image re-encoding is strong evidence for PASS. ID photos or invoices under `wwwroot` are FAIL for CR-02/FU-02. Check delete and copy paths, not only upload.
 
-**Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor.
+**Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Named rate-limit policies protect only endpoints that carry them (`EnableRateLimiting`/`RequireRateLimiting`): check login, OTP and anonymous writes one by one. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor.
 
 **Input.** Raw SQL with `SqlParameter` and names from code is PASS. ABP validates DTO attributes automatically; missing lengths on public DTOs is Low/Medium.
 

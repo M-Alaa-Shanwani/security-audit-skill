@@ -308,7 +308,9 @@ function decide(dep) {
   ev('CF-02', /UseAbpSecurityHeaders|X-Content-Type-Options|X-Frame-Options|frame-ancestors|Referrer-Policy|Permissions-Policy|removeServerHeader|X-Powered-By|AddServerHeader/, {});
   ev('CF-05', /SecurePolicy|HttpOnly\s*=|SameSite\w*\s*=|ConfigureApplicationCookie|ExpireTimeSpan/, { file: CS });
   ev('CF-06', /IgnoreAntiforgeryToken|AutoValidateAntiforgery|ValidateAntiForgeryToken|AbpAntiForgeryOptions/, { file: CS });
-  ev('RL-01', /AddRateLimiter|UseRateLimiter|GetFixedWindowLimiter|GetSlidingWindowLimiter|PermitLimit\s*=|RemoteIpAddress|EnableRateLimiting|KnownProxies|KnownNetworks/, { file: CS });
+  ev('RL-01', /AddRateLimiter|UseRateLimiter|GetFixedWindowLimiter|GetSlidingWindowLimiter|PermitLimit\s*=|RemoteIpAddress|EnableRateLimiting|RequireRateLimiting|KnownProxies|KnownNetworks/, { file: CS });
+  // registered but never added to the pipeline: the limits do nothing
+  const rlAdd = hits(/\bAddRateLimiter\(/, { file: CS }); if (rlAdd.length && !hits(/\bUseRateLimiter\(/, { file: CS }).length) set('RL-01', 'FAIL', 'Medium', 'AddRateLimiter without UseRateLimiter, so no limit is active: ' + locs(rlAdd));
   ev('RL-02', /RequestSizeLimit|MaxRequestBodySize|MultipartBodyLengthLimit|maxAllowedContentLength|client_max_body_size/, {});
   ev('RL-03', /MaxMaxResultCount|MaxResultCount\s*=|\[Range\([^)]*\)\].*(Page|Count)|\.Take\(\s*input|pageSize/i, { file: CS });
   ev('RL-04', /public .*(CheckPromoCode|ApplyCoupon|SendOtp|SendCode|SendSms|ResendCode|RequestCode)\w*\(/, { file: /(Controller|AppService)[\w.]*\.cs$/ });
