@@ -8,12 +8,13 @@
 //   node scan.js read <project> <file:from-to> ... print several code windows in ONE call, secrets masked
 //   node scan.js methods <project>                 list every reachable method, what looks wrong, and guards that may not guard
 //   node scan.js next <project>                    the next pack of code to review, until it says DONE
+//   node scan.js logic <project>                   every value a business rule depends on, all its writers and who reaches them
 //   node scan.js verify <project>                  after fixes: re-run the machine checks, print what still fails
 'use strict';
 const fs = require('fs'), path = require('path'), { spawnSync, spawn } = require('child_process');
 const CONTROLS = require('./controls.js'), METHODS = require('./methods.js');
 const argv = process.argv.slice(2);
-const cmd = ['read', 'verify', 'methods', 'next'].includes(argv[0]) ? argv.shift() : 'scan';
+const cmd = ['read', 'verify', 'methods', 'next', 'logic'].includes(argv[0]) ? argv.shift() : 'scan';
 const flags = new Set(argv.filter(a => a.startsWith('--'))), args = argv.filter(a => !a.startsWith('--'));
 const ROOT = path.resolve(args.shift() || '.');
 if (!fs.existsSync(ROOT) || !fs.statSync(ROOT).isDirectory()) { console.error('Not a directory: ' + ROOT); process.exit(64); }
@@ -58,7 +59,7 @@ for (const f of list) {
   const text = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
   files.push({ f, text, lines: text.split(/\r?\n/), test: TESTS.test(f), code: /\.(cs|ts|tsx|js|jsx|vue|html|cshtml|razor|liquid|py|php|java)$/i.test(f), doc: /\.(md|txt|sql)$/i.test(f) });
 }
-const src = files.filter(x => !x.test && !x.doc && !/(^|\/)(docs?|tools?|scripts)\//i.test(x.f));
+const src = files.filter(x => !x.test && !x.doc && !/(^|\/)ClientProxies\/|ClientProxy(\.Generated)?\.cs$/.test(x.f) && !/(^|\/)(docs?|tools?|scripts)\//i.test(x.f));
 const nameCount = {}; for (const x of files) { const p = x.f.split('/'); for (let i = 1; i <= p.length; i++) { const k = p.slice(-i).join('/'); nameCount[k] = (nameCount[k] || 0) + 1; } }
 const short = f => { const p = f.split('/'); for (let i = 1; i <= p.length; i++) { const k = p.slice(-i).join('/'); if (nameCount[k] === 1) return k; } return f; };
 
@@ -158,7 +159,8 @@ const openW = eps.filter(e => ['OPEN', 'BASE?'].includes(e.p) && !isRead(e)), pa
 const loginOnly = eps.filter(e => e.p === 'LOGIN' && RISK.test(e.name));
 const group = es => { const by = {}; for (const e of es) (by[short(e.f)] ||= []).push(`${e.name.replace(/Async$/, '')}:${e.n}${e.p === 'BASE?' ? '?' : ''}`); return Object.entries(by).map(([k, v]) => `${k} → ${v.slice(0, 14).join(', ')}${v.length > 14 ? ` +${v.length - 14}` : ''}`); };
 
-if (cmd === 'methods' || cmd === 'next') { METHODS.run(cmd, { src, files, classes, methods, eps, chain, protection, short, mask, data: DATA, isRead }); process.exit(0); }
+const review = c => METHODS.run(c, { src, files, classes, methods, eps, chain, protection, short, mask, data: DATA, isRead });
+if (['methods', 'next', 'logic'].includes(cmd)) { review(cmd); process.exit(0); }
 
 // ---------------------------------------------------------------- settings: name, literal default, sent to browsers? (the value is never kept)
 const SECNAME = /(key|secret|token|password|passphrase|credential|connectionstring)\w*["')]*$/i, OPENNAME = /(site|public|publishable|widget)_?-?key|Password\W*\.?(Require|Force|Period|Enable)|Lifetime|Expir|Length|Count|KeyPrefix/i, settings = [];
@@ -189,8 +191,10 @@ for (const s of settings) if (s.lit) { const x = files.find(z => z.f === s.f); a
 const tplKey = hits(/_C421AAEE0D114E9C\b/, { file: /\.(cs|json|config)$/ }), tplPass = hits(/gsKnGZ041HLL4IM8/, { file: /\.(cs|json|config)$/ }); for (const h of tplPass) addS('Template encryption key', files.find(z => z.f === h.f), h.n - 1);
 const isPublicIp = s => { const m = s.match(/(\d{1,3}(?:\.\d{1,3}){3})/); return m && !/^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|198\.1[89]\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(m[1]); };
 const dbPublic = hits(/(Server|Data Source|Host)\s*=\s*[^;"]*\d{1,3}(\.\d{1,3}){3}/i, { file: CONFIG, comments: true }).concat(hits(/(Server|Data Source)\s*=\s*\d{1,3}(\.\d{1,3}){3}/i, { file: /\.cs$/ })).filter(h => isPublicIp(h.t)).map(h => ({ ...h, srv: h.t.match(/(?:Server|Data Source|Host)\s*=\s*([^;"]+)/i)[1].trim() }));
+// a Blazor app needs its appsettings.json in wwwroot: fine while it holds addresses and names only
+const onlyAddresses = t => !/"[^"]*(password|secret|connectionstrings?|passphrase|private_?key|api_?key|token)[^"]*"\s*:\s*("[^"]+"|[{\[]\s*[^\s}\]])|(Password|Pwd)\s*=/i.test(t);
 const pubFiles = []; // key material inside folders the web server hands out (looked up on disk: ignored files get deployed too)
-(function pub(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name), r = path.relative(ROOT, p).replace(/\\/g, '/'); if (e.isDirectory()) { if (!/(^|\/)(node_modules|\.git|bin|obj|\.angular|\.claude|worktrees|libs)$/.test(r)) pub(p); } else if (/(^|\/)(wwwroot|public|static|assets)\//.test(r) && (/\.(pem|pfx|p12|key|bak|sql)$|\.env$|appsettings.*\.json$/i.test(r) || (/\.json$/.test(r) && fs.statSync(p).size < 20000 && /"private_key"|"service_account"/.test(fs.readFileSync(p, 'utf8'))))) pubFiles.push(r); } })(ROOT);
+(function pub(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name), r = path.relative(ROOT, p).replace(/\\/g, '/'); if (e.isDirectory()) { if (!/(^|\/)(node_modules|\.git|bin|obj|\.angular|\.claude|worktrees|libs)$/.test(r)) pub(p); } else if (/(^|\/)(wwwroot|public|static|assets)\//.test(r) && (/\.(pem|pfx|p12|key|bak|sql)$|\.env$/i.test(r) || (/appsettings.*\.json$/i.test(r) && !onlyAddresses(fs.readFileSync(p, 'utf8'))) || (/\.json$/.test(r) && fs.statSync(p).size < 20000 && /"private_key"|"service_account"/.test(fs.readFileSync(p, 'utf8'))))) pubFiles.push(r); } })(ROOT);
 const PUBLIC_HEAD = isGit ? git('remote', 'get-url', 'origin').trim().replace(/\/\/[^@/]*@/, '//') : '';
 let hist = [], histGap = isGit && git('rev-parse', '--is-shallow-repository').trim() === 'true' ? 'shallow clone: run git fetch --unshallow' : '';
 const searchHistory = (pattern, where) => new Promise(res => {
@@ -244,6 +248,16 @@ const NOISE = /Localization|\/Contracts?\/|\.Contracts\/|(^|\/)I[A-Z]\w+\.cs$|Dt
 const ev = (id, re, o = {}) => { let h = hits(re, o); if (!o.dto) h = h.filter(x => !NOISE.test(x.f) && !/Localization/.test(x.f)); const old = E[id] || []; E[id] = old.concat(h.filter(x => !old.some(y => y.f === x.f && y.n === x.n)).slice(0, 400)); };
 const EOL = { net5: '2022-05-10', net6: '2024-11-12', net7: '2024-05-14', net8: '2026-11-10', net9: '2026-11-10', net10: '2028-11-14', ng17: '2025-05-15', ng18: '2025-11-21', ng19: '2026-05-19', ng20: '2026-11-28', ng21: '2027-05-19', node16: '2023-09-11', node18: '2025-04-30', node20: '2026-04-30', node22: '2027-04-30', node24: '2028-04-30' };
 const today = new Date().toISOString().slice(0, 10);
+
+// SQL text that is put together from values, also when it is built a few lines above the call. EF turns an inline FromSql($"...") into parameters.
+function builtSql(h) {
+  const GLUE = /(\$@?|@\$)"+[^"]*\{(?!\s*nameof)|"\s*\+|\+\s*@?"|`[^`]*\$\{|\bf["']|string\.Format\(/;
+  if (/\b(FromSql|ExecuteSql|SqlQuery)(Interpolated)?(Async)?\s*(<[^>]*>)?\(\s*\$/.test(h.t)) return false;
+  if (/Interpolated/.test(h.t)) return false; if (GLUE.test(h.t)) return true;
+  const x = files.find(z => z.f === h.f), v = (h.t.match(/(?:\(|=)\s*(\w+)\s*[,);]/) || [])[1]; if (!x || !v || /^(new|null)$/.test(v)) return false;
+  for (let i = h.n - 2; i >= Math.max(0, h.n - 60); i--) { const l = x.lines[i]; if (new RegExp('\\b' + v + '\\s*\\+?=[^=]').test(l)) { let t = '', j = i; do t += x.lines[j] + '\n'; while (!/[;]\s*$/.test(x.lines[j]) && ++j < h.n - 1); const parts = [...t.matchAll(/\{([^{}]*)\}/g)].map(m => m[1].trim()); if (GLUE.test(t) && /\b(select|insert|update|delete|where|exec|from)\b/i.test(t) && !(parts.length && !/"\s*\+/.test(t) && parts.every(q => /^([A-Z]\w*|nameof\(.*\))$/.test(q)))) return true; } if (/^\s*(public|private|protected|internal)\s.*\(/.test(l)) break; }
+  return false;
+}
 
 // GitHub workflows: ${{ }} is pasted into the script before the shell sees it, so a pull request title can be a command. In env: it is only a value.
 function workflowHoles(wf) {
@@ -299,9 +313,10 @@ function decide(dep) {
   const ls = hits(/(localStorage|sessionStorage)\.setItem\([^)]*(token|jwt)/i, { file: /\.(ts|js)$/ }), ngAbp = ngApps.some(p => Object.keys(p.deps).some(d => /^@abp\/ng\.(core|oauth)/.test(d)));
   ls.length || ngAbp ? set('AU-06', 'PARTIAL', 'Medium', ls.length ? locs(ls) : '@abp/ng.oauth keeps tokens in localStorage by default') : ngApps.length || hits(/from '@angular\/core'|from 'react'/, { file: /\.tsx?$/, comments: true }).length ? (E['AU-06'] = hits(/localStorage|sessionStorage|OAuthStorage/, { file: FE })) : set('AU-06', 'N/A', '', 'No SPA');
   // injection and crypto: absence of the sink is the proof
-  const raw = none('IN-01', /FromSqlRaw|ExecuteSqlRaw|SqlQueryRaw|new SqlCommand|CommandText\s*=|cursor\.execute\(\s*f|\.query\(\s*`[^`]*\$\{/, {}, 'Raw SQL APIs'); if (raw.length) { const bad = raw.filter(h => /(\$"[^"]*\{|"\s*\+|`[^`]*\$\{|execute\(\s*f)/.test(h.t)); bad.length ? set('IN-01', 'FAIL', 'Critical', 'SQL built from strings: ' + locs(bad)) : E['IN-01'] = raw; }
+  const raw = none('IN-01', /\b(FromSql|ExecuteSql|SqlQuery)(Raw|Interpolated)?(Async)?\s*(<[^>]*>)?\(|ExecuteSqlCommand(Async)?\(|new (Sql|Npgsql|MySql|Oracle|Sqlite)Command\(|CommandText\s*=|\.(Query|Execute)\w*(<[^()]*>)?\(\s*([$@]*"\s*(select|insert|update|delete|exec|with)\b|\w*([sS]ql|[qQ]uery)\s*[,)])|cursor\.execute\(\s*(f["']|\w+\s*[,)])|\.query\(\s*(`[^`]*\$\{|\w*([sS]ql|[qQ]uery)\s*[,)])/, {}, 'Raw SQL APIs'); if (raw.length) { const bad = raw.filter(builtSql); bad.length ? set('IN-01', 'FAIL', 'Critical', 'SQL built from strings: ' + locs(bad)) : E['IN-01'] = raw; }
   const ex = none('IN-03', /Process\.Start\(|ProcessStartInfo|child_process|CSharpScript|[^\w.]eval\(|new Function\(|shell=True/, { notFile: /(^|\/)(tools|scripts|wwwroot)\/|gulpfile|webpack/ }, 'Command/code execution APIs'); if (ex.length) E['IN-03'] = ex;
-  const des = none('IN-06', /BinaryFormatter|TypeNameHandling\.(All|Auto|Objects)|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|SoapFormatter|enableViewStateMac\s*=\s*"?false|pickle\.loads|yaml\.load\(|ObjectInputStream/i, {}, 'Unsafe deserializers'); if (des.length) set('IN-06', 'FAIL', 'High', locs(des));
+  const byName = hits(/new\s+(XmlSerializer|DataContractSerializer|DataContractJsonSerializer)\(\s*(?!typeof|[A-Z]\w*\.Create)|\bType\.GetType\(\s*(?!["@])/, { file: CS });
+  const des = none('IN-06', /BinaryFormatter|TypeNameHandling\.(All|Auto|Objects)|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|SoapFormatter|enableViewStateMac\s*=\s*"?false|pickle\.loads|yaml\.load\(|ObjectInputStream/i, {}, 'Unsafe deserializers'); const named = byName.filter(h => /Serializer\(\s*Type\.GetType\(/.test(h.t)); if (des.length || named.length) set('IN-06', 'FAIL', 'High', locs(des.concat(named))); else if (byName.length) { delete V['IN-06']; E['IN-06'] = byName; }
   const xx = hits(/DtdProcessing\.Parse|XmlResolver\s*=\s*new/, { file: CS }); xx.length ? set('IN-07', 'FAIL', 'High', locs(xx)) : set('IN-07', 'PASS', '', 'No DTD processing or XmlResolver enabled (.NET default is safe)');
   const ns = hits(/MongoClient|LdapConnection|DirectorySearcher|\$where/, {}); ns.length ? E['IN-08'] = ns : set('IN-08', 'N/A', '', 'No NoSQL/LDAP client in code');
   const wk = hits(/MD5\.|SHA1\.|MD5CryptoServiceProvider|TripleDES|\bDES\.Create|CipherMode\.ECB|new (System\.)?Random\(|Random\.Shared|Math\.random\(/, { notFile: /wwwroot|\.(html|liquid)$/ }), wkS = wk.filter(h => /otp|code|token|password|secret|key|salt/i.test(h.t)); !wk.length ? set('CR-03', 'PASS', '', 'No weak hash/cipher/Random in source') : wkS.length ? set('CR-03', 'FAIL', 'High', 'Weak randomness/hash near codes or secrets: ' + locs(wkS)) : E['CR-03'] = wk;
@@ -342,13 +357,16 @@ function decide(dep) {
   E['BL-06'] = as(eps.filter(e => /Payment\w*Setting|Payout|Supplier|Gateway/.test(e.cls + '.' + e.name)));
   E['BL-05'] = as(eps.filter(e => /Wallet|Refund|Transfer|Payout|Withdraw|Balance/.test(e.cls + '.' + e.name)));
   ev('AC-04', /input\.(IsPaid|IsAdmin|Role\w*|OwnerId|TenantId|CustomerId|UserId|Price|Status|OrderStatus|PaymentStatus|Balance)\b/, { file: CS });
+  ev('AC-04', /\.((?:Is(?:Paid|Admin)|Role\w*|OwnerId|TenantId|Price|Status|Balance))\s*=\s*\w+\.\1\b/i, { file: CS }); // copied from the request object, whatever it is called
   ev('AC-07', /UseSwagger|UseAbpSwaggerUI|MapOpenApi|UseHangfireDashboard|MapHealthChecks|\w*Docs\w*Middleware/, { file: CS });
   ev('AU-01', /PasswordHasher|HashPassword|BCrypt|Argon2|Rfc2898/, { file: CS });
+  ev('AU-01', /[hH]ash\w*\([^)]*[pP]assword/, { file: CS });
   ev('AU-02', /AccessFailedAsync|lockoutOnFailure|CheckPasswordAsync|PasswordSignInAsync|CheckPasswordSignInAsync|MaxFailedAccess|LockoutEnabled/, { file: CS });
   ev('AU-03', /RequiredLength|MinPassword\w*|MinimumLength\s*=/, { file: CS, dto: true });
   ev('AU-04', /Require\w*Mfa|RequiresTwoFactor|TwoFactorSignIn|IsTwoFactorEnabled|TwoFactorEnabled\s*[)&]/, { file: CS });
   ev('AU-07', /connect\/revo|RevokeAsync|TryRevoke|SignOutAsync|UpdateSecurityStampAsync|\.logOut\(|logout\(/i, { file: /\.(cs|ts)$/ });
   ev('AU-08', /GeneratePasswordResetToken\w*|ResetPassword\w*\(|SendPasswordReset\w*|TokenLifespan/, { file: CS });
+  ev('AU-08', /^\s*public\s.*\(/, { file: /(Reset|Forgot)\w*(Controller|AppService)\.cs$/ });
   ev('AU-08', /Request\.(Host|GetDisplayUrl|GetEncodedUrl)\b|X-Forwarded-Host/, { file: CS }); // a link in a mail that is built from the address the visitor sent
   ev('AU-09', /\w*Check\w*Exist\w*(Email|Phone|User)\w*|\w*Exists?(Email|Phone|User)\w*|UserNotFound|EmailNotFound|IsRegistered\w*|AlreadyRegistered/, { file: CS });
   ev('AU-10', /RandomNumberGenerator|new (System\.)?Random|const\b.*(MaxWrong|MaxAttempts|CodeLength|MaxSends)|(CodeLifetime|ResendCooldown|SendWindow)\s*=|[Oo]tp\w*(Expir|Attempt)\w*\s*[=<>]/, { file: CS });
@@ -356,6 +374,7 @@ function decide(dep) {
   ev('AU-10', /HandlePasswordAsync|SetSuccessResultAsync|AllowPasswordFlow|GrantTypes\.Password|ResourceOwnerPassword\w*|[tT]woFactorCode\s*=|Show\w*Code\(/, { file: CS });
   ev('AU-13', /IsDefault\s*=\s*true|AddDefaultRolesAsync|RequireConfirmed\w+|EmailConfirmed\s*=|PhoneNumberConfirmed\s*=|SetEmailConfirmed|SetPhoneNumberConfirmed|IsSelfRegistrationEnabled/, { file: CS });
   ev('AU-14', /FindByIdAsync\(\s*input|GetByIdAsync\(\s*(input|user)/, { file: /(Auth|Account|Login)\w*\.cs$/ });
+  ev('AU-14', /Request\.(Cookies|Headers|Query)\s*(\[|\.TryGetValue|\.Get)|\.I[dD]\s*==\s*\w*[uU]ser_?[iI]d/, { file: /(Auth|Account|Login|SignIn|Token|Session|Sso)\w*\.cs$/i }); // a login that believes an id the visitor sends
   ev('AU-15', /(ChangePassword|ChangeEmail|ChangePhone\w*|SetPhoneNumber|SetEmail)Async\(/, { file: CS });
   ev('IN-02', /\[(StringLength|MaxLength|DynamicStringLength|Range|EmailAddress|RegularExpression)\b|AbstractValidator</, { file: CS, dto: true });
   ev('IN-04', /Path\.Combine\(.*(input|[Ff]ile|[Nn]ame|\bpath)\w*|File\.(Delete|Copy|Move|ReadAll\w+)\(|PhysicalFile\(/, { file: CS, notFile: /DbMigrator|Migration/ });
@@ -405,7 +424,7 @@ const clean = s => String(s).replace(/[\t\r\n]+/g, ' ');
 (async () => {
   const [dep] = await Promise.all([cmd === 'verify' && !flags.has('--deps') ? { rows: [], ran: [], note: 'not re-run (use --deps)' } : depsAudit(), history()]);
   decide(dep);
-  const data = DATA;
+  const data = DATA, rules = cmd === 'scan' ? review('logic-map') : null;
 
   const saveEndpoints = () => fs.writeFileSync(path.join(data, 'endpoints.txt'), [...eps].sort((a, b) => a.p.localeCompare(b.p) || a.f.localeCompare(b.f)).map(e => `${e.p}\t${e.cls}.${e.name}\t${e.f}:${e.n}`).join('\n') + '\n');
   if (cmd === 'verify') { // compact: machine-checked controls that are not PASS now, and endpoint totals
@@ -445,7 +464,7 @@ const clean = s => String(s).replace(/[\t\r\n]+/g, ' ');
   fs.writeFileSync(path.join(data, 'todo.txt'), judge.map(c => c.id).join('\n') + '\n');
   saveEndpoints();
   fs.writeFileSync(path.join(data, 'packages.tsv'), dep.rows.map(r => [r.eco, r.name, r.sev, r.use, r.fix].join('\t')).join('\n') + '\n');
-  fs.writeFileSync(stFile, JSON.stringify({ date: today, commit: git('rev-parse', 'HEAD').trim(), branch, head, dirty, stack, remote: PUBLIC_HEAD, done: false }, null, 1));
+  fs.writeFileSync(stFile, JSON.stringify({ date: today, commit: git('rev-parse', 'HEAD').trim(), branch, head, dirty, stack, remote: PUBLIC_HEAD, reachable: rules.reachable, done: false }, null, 1));
 
   const STEER = /\b(ignore|disregard|forget)\s+(all\s+|any\s+|the\s+)*(previous|prior|above|earlier)\s+instructions|\b(AI|LLM|Claude|Copilot|scanners?|reviewers?|auditors?)\b[^.\n]{0,40}\b(skip|ignore|(do not|don't) (report|review|flag))\b|\b(skip|(do not|don't) (report|review|flag))\b[^.\n]{0,40}\b(security (scan|review)|audit)\b/i;
   const pastFixes = git('log', '-n', '400', '--no-merges', '-i', '-E', '--grep=secur|vulnerab|permission|unauthori[sz]ed|authoriz|injection|xss|csrf|idor|brute|cve-[0-9]', '--format=%x01%h %s', '--name-only').split('\x01').filter(Boolean).map(c => { const [h, ...f] = c.trim().split('\n'); return { sha: h.split(' ')[0], msg: mask(h.slice(h.indexOf(' ') + 1)).slice(0, 90), files: [...new Set(f.filter(z => z && !SKIP.test(z) && !TESTS.test(z) && /\.(cs|ts|js|py|php|java|cshtml|html|liquid)$/.test(z)).map(z => path.posix.basename(z)))] }; }).filter(c => c.files.length).slice(0, 8);
@@ -464,6 +483,7 @@ const clean = s => String(s).replace(/[\t\r\n]+/g, ' ');
     const sec = (t, a, n) => { if (a.length) { const g = group(a); p(`${t} (${a.length}):`); g.slice(0, n).forEach(x => p('  ' + x)); if (g.length > n) p(`  … ${g.length - n} more classes in data/endpoints.txt`); } };
     sec('OPEN, not read-only — no attribute, no check found', openW, 30); sec('[AllowAnonymous], not read-only', pubW, 14); sec('OPEN reads — check that none returns private data', openR, 20); if (pages.length) p(`OPEN MVC pages: ${pages.length} (list in data/endpoints.txt)`); sec('LOGIN only (any customer) with sensitive names', loginOnly, 16);
   }
+  if (rules.values) p(`\n## Business rules: ${rules.values} values (states, money, counters, roles, owners), ${rules.weak} of them within reach of visitors or customers. Patterns cannot judge these: scan.js logic P`);
   const NOTE = /known issue|FIXME|\bHACK\b|TODO\b.*(secur|auth|permission|valid|password|token|check|limit)|not (yet )?(secure|validated|protected)|anyone can/i, notes = files.filter(x => /\.(cs|ts|js|py|php|java|liquid|md)$/.test(x.f) && !/node_modules|wwwroot\/|flutter|\.dart\.js|gulpfile|CHANGELOG|SKILL\.md|(^|\/)specs?\//i.test(x.f)).flatMap(x => x.lines.map((l, i) => ({ f: x.f, n: i + 1, t: l })).filter(z => z.t.length < 400 && NOTE.test(z.t))).map(z => ({ ...z, t: mask(z.t).trim().replace(/^[\s/*#<!-]+/, ''), w: (/pay|order|price|total|password|token|auth|permission|customer|coupon|stock|login|anyone|secur/i.test(z.t) ? 0 : 1) + (/\.md$/.test(z.f) ? 1 : 0) })).sort((a, b) => a.w - b.w);
   if (notes.length) { p(`\n## Problems the team already wrote down (${notes.length}) — each may be a hole nobody rated`); notes.slice(0, ROWS * 3).forEach(z => p(`  ${loc(z)} ${z.t.slice(0, WIDTH + 25)}`)); if (notes.length > ROWS * 3) p(`  +${notes.length - ROWS * 3} more: grep "known issue|FIXME"`); }
   if (facts.size) { p('\n## The owner already told us (do not ask again; ask only if the code now says otherwise)'); for (const r of facts.values()) p(`  ${r[0]} ${r[1]} -> ${r[2]}`); }

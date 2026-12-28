@@ -133,6 +133,13 @@ function run(cmd, x) {
     on('NO-FILTER', /IgnoreQueryFilters|DataFilter\.Disable|CurrentTenant\.Change\(\s*(input|tenantId|request)/.test(near));
     on('RACE', writes && /if\s*\([^)]*\b\w*(Stock|Quantity|Balance|Used|UsageCount|Limit)\w*\s*[<>]/.test(near));
   }
+  if (cmd === 'logic' || cmd === 'logic-map') {
+    const LOGIC = require('./logic.js'), every = Object.values(at); every.byName = {}; for (const m of every) (every.byName[m.name] ||= []).push(m);
+    const memo = new Map(), once = m => memo.get(m) || memo.set(m, calls(m)).get(m), subjects = LOGIC.build({ src, classes, list, all: every, calls: once, rank: RANK, short, mask });
+    LOGIC.save(data, subjects, short); const seenLog = readLog(data), fresh = why => { const c = [...why.matchAll(/([\w./-]+\.\w+):(\d+)/g)]; return c.length > 0 && c.every(([, f, n]) => src.some(z => ('/' + z.f).endsWith('/' + f) && seenLog.seen(z.f, z.text, +n))); }; // edited code asks for a new decision
+    if (cmd === 'logic') console.log(LOGIC.print(data, subjects, short, count, fresh));
+    return { reachable: list.length, values: subjects.length, weak: subjects.filter(s => s.weak).length };
+  }
   for (const m of list) if (m.kind === 'controller') for (const t of calls(m)) { const o = list.find(q => q.f === t.f && q.n === t.n); if (o && RANK[o.p] < RANK[m.p] && !o.sig.includes('TWIN')) { o.sig.unshift('TWIN'); o.twin = `${m.key} is ${m.p}`; } }
   for (const m of list) m.score = BASE[m.p] + m.sig.reduce((a, s) => a + WEIGHT[s], 0);
   // a permission on the method and nothing odd about it: decided by pattern, everything else must be read
