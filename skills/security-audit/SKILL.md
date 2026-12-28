@@ -12,7 +12,7 @@ Scripts do the scanning, scoring and report writing. You do only what needs judg
 
 | Argument | Do |
 |---|---|
-| none | Audit → reports → ask once what to fix. It reads the riskiest methods too; say in the delivery how many were not read and that `deep` reads them all |
+| none | Audit → reports → ask once what to fix. It reads the riskiest methods and checks the business rules too; say in the delivery how many were not read and that `deep` reads them all |
 | `deep`, or the user wants details, every method, or "check it properly" | Audit including the method review (step 3) |
 | `full` | `deep`, then fix every CODE batch without asking for approval again (the user chose this); questions still wait for an answer |
 | `fix` | Continue from existing reports: fix approved or all batches |
@@ -43,6 +43,7 @@ Scripts do the scanning, scoring and report writing. You do only what needs judg
    - `node SK/scripts/scan.js next P` prints the next pack of code: methods with what they call, then the sensitive files (login, tokens, payment, orders, uploads) in full. After each pack append one line per method to `data/methods-review.tsv`: `Key  Decision  Severity  Why (file:line)  Control`. Repeat until it says DONE. **Large project:** run `node SK/scripts/team.js split P` first. When it writes reader files, start one helper per file, all together, then `team.js merge P`, and read the cited lines of the holes it lists. That code then never enters this conversation. When it says helpers do not pay off, go on with `next`. Stopping early is allowed; the report then names what was not reviewed.
    - Decision: `ok` protected and you saw how · `public` open on purpose, and why that is normal · `fix` a hole (severity, file:line and control ID required) · `ask` only the team knows, for example whether a mobile app still calls it. What to ask of each method: judge.md, "Methods".
    - Several methods with one cause are one finding; put it in the verdict of its control as well.
+   - **Logic review** (not in `quick`). Code can be free of every known pattern and still sell for 1 what costs 100. `node SK/scripts/scan.js logic P` lists the values that rules depend on (states, money, counters, roles, owners) with every place that writes them and who reaches it. Plain audit: the first listing; `deep` and `full`: until DONE. For each value: say the rule in one sentence, read **all** its writers in one or two `scan.js read` calls, try to break it (judge.md, "Logic"), and add one line to `data/logic.tsv`: `Subject  Rule  holds|broken|ask  Severity  Why (file:line)  Control`. Then follow the 2 to 5 flows this project lives on (buy, pay, refund, approve, enrol, publish, invite: whatever it is here) from the first request to the last effect, one line each with Subject `flow: <name>`. `broken` also goes into the verdict of its control; `ask` when only the owner knows the rule. The report refuses a PASS on a BL control whose values have no line.
 4. **Write the verdicts** to `P/security-reports/data/verdicts.tsv` in a single write, one tab-separated line per "To judge" ID:
    `ID  Status  Severity  Evidence  Impact  Fix  FixType  Batch  Confidence`
    - Status `PASS|PARTIAL|FAIL|MANUAL|N/A`; Severity `Critical|High|Medium|Low` for FAIL/PARTIAL only; Evidence = `file:line` + a few words; FixType `CODE|MANUAL|BOTH`.
@@ -51,6 +52,7 @@ Scripts do the scanning, scoring and report writing. You do only what needs judg
    - Not looked at → `MANUAL` with evidence `Not reviewed in this pass`. Never guess a PASS: it needs a named control at a location (judge.md).
    - The report prints what each PASS rests on: tested, file read in full, cited lines read, or pattern only. `tested` needs Confidence `proved` and the test file named in the evidence.
    - "Could not be decided" for SC-01 or CF-01 means the check did not finish (no connection, no lock file, shallow clone, time limit). Say so in the delivery with the command that finishes it; it is not a PASS.
+   - "0 matches" for injection, deserialization, file paths and login by id counts as a PASS only when every method was read; otherwise the report turns it into "not reviewed". Read the methods that take text, files or ids, and write the line yourself.
    - The digest also lists what the scanner decided by pattern. Where the code says otherwise, add a line for that ID; yours wins.
    - Code that is not in the repository (missing DTOs, services, manifests) → `MANUAL`, naming what is missing.
    - **Knock down your own finding.** Each Critical/High FAIL or PARTIAL about access, login, money, input or uploads also needs a line in `data/challenge.tsv`: `ID  Attacker  Route  GuardLookedFor  Gain` — who exactly, from which entry to which `file:line`, which protection you searched for and did not find, and what they get that they could not get before. Cannot fill one → lower the severity or drop it (judge.md, "Four questions"). The report refuses the finding without it.

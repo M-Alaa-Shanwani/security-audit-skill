@@ -5,6 +5,7 @@ This project follows [Semantic Versioning](https://semver.org).
 ## [Unreleased]
 
 ### Added
+- **Logic review** (`scan.js logic`): lists every value a business rule depends on (states, money, counters, roles, owners) with all places that write it, who can reach them, and what looks odd. The audit states each rule, tries to break it, and follows the main flows from the first request to the last effect. The report has a section for it, and a business control cannot pass while its values were not reviewed.
 - More secrets are found in the code and the git history and hidden in every output: GitHub fine-grained, GitLab, SendGrid, npm, Stripe restricted and temporary AWS keys, Slack webhooks, Azure storage and Service Bus keys, and a fixed ASP.NET `machineKey`. The edit and commit check knows them too.
 - GitHub workflows: text from outsiders inside a command, pull request code checked out with the rights of the repository, and `write-all`.
 - ViewState without a check, `ObjectStateFormatter` and `SoapFormatter`.
@@ -12,6 +13,11 @@ This project follows [Semantic Versioning](https://semver.org).
 - Log lines are treated as text written by the attacker, never as instructions.
 
 ### Fixed
+- SQL built from text was reported as a pass when the call was `FromSql`, Dapper or another command class, or when the text was put together a few lines above the call. An inline `FromSql($"...")`, which EF turns into parameters, is not a finding.
+- `XmlSerializer` with a type that the request names was reported as a pass, and so was a login that believes a user id in a cookie.
+- "Nothing found" for injection, deserialization, file paths, redirects and login by id is a pass only when every method was read. Otherwise the report says "not reviewed".
+- Roles copied from the request, home-made password hashes and own password-reset code are shown as evidence.
+- The settings file of a Blazor app, which has to be public, is a finding only when it holds a secret. Generated client proxies are no longer counted as endpoints.
 - A package audit that got no answer (no connection), or that covered only part of the packages, was reported as a pass. It is now "could not be decided", with the names of what was not audited. pnpm projects and projects without a lock file are named instead of skipped.
 - A git history search that was cut off, failed or ran on a shallow clone was reported as clean.
 - A workspace whose lock file is in a parent folder was reported as having none, and its packages were not audited.

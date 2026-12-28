@@ -525,3 +525,94 @@ test('the edit check works when the folder is reached under a second name', () =
   writeFileSync(path.join(real, 'a.cs'), 'public class A { object q = db.O.FromSqlRaw($"SELECT {name}"); }\n');
   assert.match(afterEdit(path.join(link, 'a.cs')).out, /SQL-CONCAT/);
 }));
+
+// ---- "nothing found" must not hide a hole that is only spelled differently
+const page = (cls, body, extra = '') => `${extra}public class ${cls} : Controller\n{\n${body}\n}\n`;
+const judged = t => readFileSync(path.join(t.dir, 'security-reports/data/todo.txt'), 'utf8');
+
+test('SQL glued together above the call is found, parameters are not', () => {
+  const sql = (name, lines) => ({ [`src/${name}Controller.cs`]: page(name + 'Controller', `    [HttpGet]\n    public IActionResult Search(string word)\n    {\n${lines}\n    }`) });
+  const bad = ['        var query = $"SELECT * FROM Books WHERE Name = \'{word}\'";\n        return Ok(_db.Books.FromSql(query).ToList());', '        var sql = "SELECT * FROM Books WHERE Name = \'" + word + "\'";\n        return Ok(_db.Query<Book>(sql));'];
+  for (const b of bad) inTemp('demo-sql-', sql('Books', b), t => { node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('IN-01')[2], 'FAIL', b); });
+  const fine = ['        return Ok(_db.Books.FromSql($"SELECT * FROM Books WHERE Name = {word}").ToList());', '        var sql = $"SELECT * FROM {TableName} WHERE Name = @word";\n        return Ok(_db.Query<Book>(sql, new { word }));'];
+  for (const b of fine) inTemp('demo-sqlok-', sql('Books', b), t => { node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('IN-01'), undefined, b); assert.match(judged(t), /IN-01/); });
+});
+
+test('a type or a user id that the visitor chooses is not a pass', () => inTemp('demo-type-', {
+  'src/ImportController.cs': page('ImportController', '    [HttpPost]\n    public IActionResult Load(string kind)\n    {\n        var x = new XmlSerializer(Type.GetType(kind));\n        return Ok(x);\n    }'),
+  'src/LoginController.cs': page('LoginController', '    [HttpGet]\n    public IActionResult Resume()\n    {\n        var id = Request.Cookies["who"];\n        return Ok(Issue(id));\n    }'),
+}, t => { node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('IN-06')[2], 'FAIL'); assert.match(judged(t), /AU-14/); }));
+
+test('"nothing found" is a pass only after the methods were read', () => inTemp('demo-absent-', { 'src/HelloController.cs': page('HelloController', '    [HttpGet]\n    public IActionResult Hello()\n    {\n        return Ok("hi");\n    }') }, t => {
+  node('scan.js', t.dir, '--no-deps');
+  const status = () => { const r = node('report.js', 'before', t.dir, '--allow-missing', '--lang', 'en'); assert.equal(r.code, 0, r.out); return readFileSync(path.join(t.dir, 'security-reports/data/before.tsv'), 'utf8').split('\n').map(l => l.split('\t')).find(c => c[0] === 'IN-01')[2]; };
+  assert.equal(status(), 'MANUAL');
+  node('scan.js', 'next', t.dir); t.put('security-reports/data/methods-review.tsv', verdictRow('HelloController.Hello', 'public', '', 'greeting'));
+  assert.equal(status(), 'PASS');
+}));
+
+test('a public settings file is a finding only with a secret in it, and generated proxies are no endpoints', () => {
+  const client = extra => ({ 'src/App/wwwroot/appsettings.json': JSON.stringify({ AuthServer: { Authority: 'https://login.example.com', ClientId: 'App' }, ...extra }), 'src/App/ClientProxies/BookClientProxy.Generated.cs': 'public partial class BookClientProxy : ClientProxyBase<IBookAppService>, IBookAppService\n{\n    public virtual async Task DeleteAsync(Guid id)\n    {\n        await RequestAsync(nameof(DeleteAsync));\n    }\n}\n' });
+  inTemp('demo-wasm-', client({}), t => { node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('CF-09')[2], 'PASS'); assert.doesNotMatch(readFileSync(path.join(t.dir, 'security-reports/data/endpoints.txt'), 'utf8'), /ClientProxy/); });
+  inTemp('demo-wasm2-', client({ Mail: { Password: dbPassword } }), t => { node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('CF-09')[2], 'FAIL'); });
+});
+
+// ---- business rules: who writes which value
+const store = {
+  'src/Ticket.cs': 'public class Ticket : AggregateRoot<Guid>\n{\n    public decimal Price { get; private set; }\n    public TicketStatus Status { get; private set; }\n    public int Seats { get; set; }\n    public bool IsDeleted { get; set; }\n    public Ticket(Guid id, decimal price)\n    {\n        Price = price;\n    }\n    public void MarkPaid()\n    {\n        Status = TicketStatus.Paid;\n    }\n}\n',
+  'src/TicketDto.cs': 'public class TicketDto\n{\n    public decimal Price { get; set; }\n}\n',
+  'src/TicketAppService.cs': `using Volo.Abp.Application.Services;
+public class TicketAppService : ApplicationService
+{
+    public async Task CreateAsync(TicketDto input)
+    {
+        await _tickets.InsertAsync(new Ticket(GuidGenerator.Create(), input.Price));
+    }
+    public async Task ConfirmAsync(Guid id)
+    {
+        var ticket = await _tickets.GetAsync(id);
+        ticket.MarkPaid();
+        ticket.Seats -= 1;
+    }
+    [Authorize("Tickets.Manage")]
+    public async Task ResizeAsync(Guid id, int seats)
+    {
+        var ticket = await _tickets.GetAsync(id);
+        ticket.Seats = seats;
+    }
+}
+`,
+};
+
+test('logic lists every writer of a value and who reaches it, through the record too', () => inTemp('demo-logic-', store, t => {
+  assert.match(node('scan.js', t.dir, '--no-deps').out, /Business rules: 3 values .*3 of them within reach/);
+  const out = node('scan.js', 'logic', t.dir).out, part = n => out.split('### ').find(s => s.startsWith('Ticket.' + n)) || '';
+  assert.match(part('Price'), /BL-02[\s\S]*TicketAppService\.cs:6 .*input\.Price[\s\S]*OPEN TicketAppService\.Create.*value from the request/);
+  assert.match(part('Status'), /Ticket\.cs:13 [\s\S]*OPEN TicketAppService\.Confirm.*current value not checked/);
+  assert.match(part('Seats'), /2 writers[\s\S]*OPEN TicketAppService\.Confirm.*not atomic[\s\S]*PERMISSION TicketAppService\.Resize/);
+  assert.doesNotMatch(out, /TicketDto\.|IsDeleted/);
+}));
+
+test('a business control passes only with a stated rule and code that was read', () => inTemp('demo-rules-', store, t => {
+  node('scan.js', t.dir, '--no-deps');
+  const rep = () => node('report.js', 'before', t.dir, '--allow-missing', '--lang', 'en'), D = 'security-reports/data/', rules = (...r) => t.put(D + 'logic.tsv', r.map(x => verdictRow(...x)).join('')), pass = id => t.put(D + 'verdicts.tsv', verdictRow(id, 'PASS', '', 'Ticket.cs:1-15 one writer'));
+  node('scan.js', 'read', t.dir, 'Ticket.cs:1-15'); pass('BL-03');
+  assert.match(rep().out, /BL-03 is marked PASS, but these values have no rule .*Ticket\.Status/);
+  rules(['Ticket.Status', 'paid only after the gateway says so', 'holds', '', 'TicketAppService.cs:8-13 checked', 'BL-03']);
+  assert.match(rep().out, /BL-03 is marked PASS, but/, 'the cited lines were never read');
+  node('scan.js', 'read', t.dir, 'TicketAppService.cs:1-20');
+  assert.equal(rep().code, 0);
+  rules(['Ticket.Status', 'paid only after the gateway says so', 'broken', 'Critical', 'TicketAppService.cs:8 anyone confirms', 'BL-03'], ['flow: buy', '', 'maybe', '', '']);
+  let r = rep(); assert.equal(r.code, 2); assert.match(r.out, /BL-03 is marked PASS, but logic\.tsv reports a broken rule/); assert.match(r.out, /flow: buy: decision must be/);
+  t.put(D + 'verdicts.tsv', ''); rules(['Ticket.Status', 'paid only after the gateway says so', 'broken', 'Critical', 'TicketAppService.cs:8 anyone confirms', 'BL-03'], ['flow: buy', 'pay the listed price', 'broken', 'High', 'TicketAppService.cs:6 price from the caller', 'BL-02']);
+  r = rep(); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 broken .* 2 not reviewed · 1 flows reviewed/);
+  const md = readdirSync(path.join(t.dir, 'security-reports')).find(f => f.endsWith('1-before.md')); assert.match(readFileSync(path.join(t.dir, 'security-reports', md), 'utf8'), /### Broken rules[\s\S]*Ticket\.Status \| paid only after/);
+  assert.doesNotMatch(node('scan.js', 'logic', t.dir).out, /### Ticket\.Status/);
+  t.put('src/TicketAppService.cs', '// moved\n' + store['src/TicketAppService.cs']);
+  assert.match(node('scan.js', 'logic', t.dir).out, /### Ticket\.Status/); assert.match(rep().out, /not read in their present version/);
+}));
+
+test('logic sees values taken from the request in other languages', () => inTemp('demo-jslogic-', { 'server/orders.js': "app.post('/orders/:id', async (req, res) => {\n  const order = await Order.findById(req.params.id);\n  order.status = req.body.status;\n  await order.save();\n});\n" }, t => {
+  node('scan.js', t.dir, '--no-deps');
+  assert.match(node('scan.js', 'logic', t.dir).out, /### order\.status[\s\S]*orders\.js:3 [\s\S]*OPEN .*value from the request/);
+}));

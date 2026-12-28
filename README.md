@@ -56,6 +56,7 @@ If a session stops halfway, run `/security-audit` again and it continues.
 | Login | Brute force, one-time codes, password reset, default admin accounts, token validation |
 | Rate limits | Global limits, login and SMS limits, request and page size, timeouts, real client IP behind a proxy |
 | Money | Payment confirmation, prices from the request, coupons, race conditions |
+| Logic | Every place that changes a status, price, balance, stock, role or owner, who can reach it, and whether the rule holds when a step is skipped, repeated or done twice at once |
 | Input and files | SQL and command injection, path traversal, SSRF, uploads |
 | Secrets | Code, configuration, git history, public folders, frontend code |
 | Web | XSS, CSP, CORS, cookies, headers |

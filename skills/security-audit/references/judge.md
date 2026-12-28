@@ -46,6 +46,16 @@ A login in two steps breaks at the seam. Ask: (1) Where does step two take the u
 
 State the invariant and look for the path that breaks it: value is conserved (lines = total = amount paid), a token or coupon is used once, a counter never drops below zero, a status only moves forward. Try each step skipped, repeated, reordered, and with the cart or price changed in between. Check every writer of the same balance, stock or status, including refunds, retries and jobs.
 
+**Logic** (`scan.js logic`). The code does what it says; the question is whether it says the right thing.
+1. *Write the rule first*, before reading the writers, from the names, the screens, the texts and the documents: "a request is paid only when the gateway confirms this amount for this product". A rule read off the code always holds. Nobody can tell the rule from the outside → `ask`, not a guess.
+2. *Read every writer*, and the readers that act on the value. One writer that checks and one that does not is the usual hole: the admin screen, an import, a job, a retry, an old route, a second API version.
+3. *Try to break it*, each with a concrete request: skip a step · repeat it · go backwards · do two at the same moment · change the cart, plan, price or date in between · use the id of somebody else · send zero, a negative number, a huge number, another currency, an empty list, a date in the past · stop half way and see what stays.
+4. *Follow the value to its effect.* A price sent by the caller is harmless when the handler that gives the goods compares it with the stored price, and a hole when it only checks "paid". Read that handler, also across an event or a job.
+5. *Look at the numbers and conditions themselves:* `<` or `<=`, `&&` or `||`, the wrong variable, a missing `!`, percent of a percent, rounding per line or per total, integer division, local time or UTC, an early `return` before the write or after it, an `else` that is missing, an exception swallowed after half the work.
+6. *Who approves whom?* The one who asks may not approve, a limit counts per person and not per request, and a role hands out only what it has itself.
+
+A finding needs the request, the lines, and what the person gains. "Not checked in this method" and "not atomic" in the listing are hints: the check may sit in the caller, in a filter, or in a database constraint; look there before you write `broken`. A rule broken in a way that gains nobody anything is a bug: put it in the report as Low, or leave it out.
+
 **Parts that need their own questions.** Look only at those the project has.
 - *SignalR / WebSocket:* is the hub itself protected, and each method that joins a group? A client that names its own group or user id listens to others.
 - *OpenIddict / OAuth:* exact redirect addresses, PKCE for apps and SPAs, no password grant for clients that do not need it, refresh tokens that end after a password change, scopes checked by the API and not only issued.

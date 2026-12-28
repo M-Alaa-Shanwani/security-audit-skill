@@ -5,6 +5,7 @@
 //   node report.js after  <project> --lang ar  before.tsv + after-verdicts.tsv + verify.json -> after.tsv, report 2, report 3, dashboard
 // verdicts.tsv / after-verdicts.tsv:  ID  Status  Severity  Evidence  Impact  Fix  FixType(CODE|MANUAL|BOTH)  Batch  Confidence(proved|traced|pattern)
 // methods-review.tsv (one line per method from scan.js next):  Key  ok|public|fix|ask  Severity  Why (file:line)  Control
+// logic.tsv (one line per value from scan.js logic, and per flow):  Subject  Rule  holds|broken|ask  Severity  Why (file:line)  Control
 // questions.tsv (what only the owner knows):  Controls  Question  IfYes  IfNo  Answer(empty until the user replies)
 // challenge.tsv (one line per Critical/High finding you judged):  ID  Attacker  Route(entry -> file:line)  GuardLookedFor  Gain
 // effects.tsv (what a fix changes for people):  Controls  Who  WhatChanges  Step(before deployment, may be empty)
@@ -88,7 +89,27 @@ function methodReview(final) {
     + table('### ' + L('محتاجين ردكم', 'Questions for you'), of('ask'), r => `- ${r.key}: ${r.why}`)
     + (of('public').length ? `\n<details><summary>${L('مفتوحة عن قصد', 'Open on purpose')} (${of('public').length})</summary>\n\n${of('public').map(r => `- ${r.key}: ${r.why}`).join('\n')}\n\n</details>\n` : '')
     + (un.length ? `\n**${L('مااتراجعتش', 'Not reviewed')} (${un.length}):** ${un.slice(0, 60).map(r => r[0]).join(', ')}${un.length > 60 ? ` +${un.length - 60}` : ''}\n` : '');
-  return { md, errs, gone, line };
+  return { md, errs, gone, line, unread: un.length };
+}
+// business rules: a value that customers can reach needs a stated rule and a decision; a broken rule may not sit under a PASS
+function logicReview(final) {
+  const list = read('logic-subjects.tsv'), known = Object.fromEntries(list.map(r => [r[0], r])), errs = [], got = {};
+  for (const [name, rule, d0, sev, why, ctl] of read('logic.tsv')) {
+    const d = (d0 || '').toLowerCase(), flow = /^flow:/i.test(name), at = 'logic ' + name; if (!flow && !known[name]) continue; // the value is gone from the code
+    if (LEAK.test([rule, why].join(' '))) { errs.push(`${at}: contains a secret value; write the location only`); continue; }
+    if (!['holds', 'broken', 'ask'].includes(d)) { errs.push(`${at}: decision must be holds, broken or ask`); continue; }
+    if (!rule) errs.push(`${at}: say the rule in one sentence`); if (!why) errs.push(`${at}: say why`);
+    if (d !== 'ask' && !/\.\w+:\d+/.test(why || '')) errs.push(`${at}: ${d} needs file:line`);
+    if (d === 'broken') { if (!SEV.includes(sev)) errs.push(`${at}: broken needs a severity`); if (/\.\w+:\d+/.test(why || '') && basis({ e: why, c: 'traced' }) === 'pattern') errs.push(`${at}: the cited lines were not read in their present version; read them again, then confirm or change the decision`); const v = byId[ctl] && (final || []).find(z => z.id === ctl); if (!byId[ctl]) errs.push(`${at}: broken needs a control ID in the last column`); else if (v && ['PASS', 'N/A'].includes(v.s)) errs.push(`${ctl} is marked ${v.s}, but logic.tsv reports a broken rule under it (${name})`); }
+    // "holds" counts only when the cited code was really read, in its present version
+    got[name] = { name, rule: rule || '', d, sev, why: why || '', ctl: ctl || (known[name] || [])[2] || '', unread: d === 'holds' && basis({ e: why || '', c: 'traced' }) === 'pattern' };
+  }
+  const must = list.filter(r => r[3] === 'must'), a = Object.values(got).filter(r => !r.unread), un = must.filter(r => !got[r[0]] || got[r[0]].unread), of = d => a.filter(r => r.d === d), flows = a.filter(r => /^flow:/i.test(r.name)).length;
+  for (const v of final || []) if (v.s === 'PASS' && /^BL-/.test(v.id)) { const u = un.filter(r => r[2] === v.id); if (u.length) errs.push(`${v.id} is marked PASS, but these values have no rule with read code in logic.tsv: ${u.slice(0, 6).map(r => r[0]).join(', ')}${u.length > 6 ? ` +${u.length - 6}` : ''} (scan.js logic P)`); }
+  if (!list.length && !a.length) return { md: L('مفيش قيم عليها قواعد عمل اتعرف عليها الماسح، ومفيش مسارات اتكتبت.', 'The scanner recognised no values with business rules, and no flows were written down.') + '\n', errs, line: '' };
+  const line = L(`منطق العمل: ${must.length} قيمة يقدر يوصلها زائر أو عميل · ${of('holds').length} قاعدة سليمة · ${of('broken').length} مكسورة · ${of('ask').length} سؤال ليكم · ${un.length} مااتراجعتش · ${flows} مسار اتراجع`, `Business rules: ${must.length} values within reach of visitors or customers · ${of('holds').length} rules hold · ${of('broken').length} broken · ${of('ask').length} to ask · ${un.length} not reviewed · ${flows} flows reviewed`);
+  const tab = (h, q) => q.length ? `\n### ${h}\n\n| ${L('القيمة أو المسار | القاعدة | الخطورة | السبب | المعيار', 'Value or flow | Rule | Severity | Why | Control')} |\n|---|---|---|---|---|\n` + q.map(r => `| ${cell(r.name)} | ${cell(r.rule)} | ${r.d === 'broken' ? r.sev : '—'} | ${cell(r.why)} | ${r.ctl} |`).join('\n') + '\n' : '';
+  return { errs, line, md: line + '\n' + tab(L('قواعد مكسورة', 'Broken rules'), of('broken').sort((x, y) => SEV.indexOf(x.sev) - SEV.indexOf(y.sev))) + tab(L('محتاجين ردكم', 'Questions for you'), of('ask')) + tab(L('قواعد سليمة', 'Rules that hold'), of('holds')) + (un.length ? `\n**${L('مااتراجعتش', 'Not reviewed')} (${un.length}):** ${un.slice(0, 40).map(r => r[0]).join(', ')}${un.length > 40 ? ` +${un.length - 40}` : ''}\n` : '') };
 }
 // a fix that may lock out staff, an app or a partner waits for the owner's answer
 const questions = () => read('questions.tsv').filter(r => r[1]).map(r => ({ ids: (r[0] || '').match(/[A-Z]{2}-\d\d/g) || [], q: r[1], yes: r[2] || '', no: r[3] || '', a: r[4] || (read('facts.tsv').find(f => f[1] === r[1]) || [])[2] || '' }));
@@ -97,6 +118,7 @@ const askList = qs => qs.map((q, i) => `${i + 1}. ${q.q} (${q.ids.join(', ')})${
 const TOPIC_BATCH = { secrets: 1, auth: 2, access: 3, input: 3, upload: 3, money: 4, web: 5, data: 5, supply: 6 };
 
 // an exposed secret or open database stays a job for people after the code is fixed
+const ABSENT = ['IN-01', 'IN-03', 'IN-04', 'IN-05', 'IN-06', 'IN-09', 'IN-12', 'AU-14'];
 const STICKY = ['CF-01', 'CF-09', 'XS-04', 'OP-02', 'AU-12'];
 function manual(a, before) {
   const pr = ['today', 'week', 'planned'], rows = [];
@@ -159,14 +181,16 @@ if (cmd === 'before') {
   if (missing.length && !process.argv.includes('--allow-missing')) { console.error(`Still undecided (${missing.length}): ${missing.join(' ')}\nAdd them to verdicts.tsv, or pass --allow-missing to mark them "Not reviewed in this pass".`); process.exit(2); }
   const all = CONTROLS.map(c => enrich(V[c.id] || draft[c.id] || { id: c.id, s: 'MANUAL', sev: '—', e: 'Not reviewed in this pass', imp: '', fix: '', type: '', b: '' }));
   for (const v of all) if (['FAIL', 'PARTIAL'].includes(v.s) && v.type !== 'MANUAL' && !v.b) v.b = String(TOPIC_BATCH[byId[v.id].topic] || 6);
+  // "no match" is no proof while there is code that nobody read: the dangerous call may be spelled in a way the pattern does not know
+  if (st.reachable) { const gap = methodReview().unread; if (gap !== 0) for (const v of all) if (ABSENT.includes(v.id) && v.s === 'PASS' && !V[v.id] && !String(v.e).match(CITE)) Object.assign(v, { s: 'MANUAL', e: `Not reviewed: no known pattern found (${v.e}), but ${gap === undefined ? 'the methods were' : gap + ' methods were'} not read` }); }
   for (const v of all) v.k = v.s === 'PASS' ? basis(v) : '';
-  const mr = methodReview(all); if (mr.errs.length) { console.error('Fix methods-review.tsv or verdicts.tsv first:\n- ' + mr.errs.join('\n- ')); process.exit(2); }
+  const mr = methodReview(all), lr = logicReview(all); if (mr.errs.length || lr.errs.length) { console.error('Fix methods-review.tsv, logic.tsv or verdicts.tsv first:\n- ' + [...mr.errs, ...lr.errs].join('\n- ')); process.exit(2); }
   save('before.tsv', all); const c = cnt(all), s = sevs(all), top = open(all), man = manual(all), code = top.filter(v => v.type !== 'MANUAL');
   const batches = Object.keys(BATCH).map(b => [b, code.filter(v => v.b === b)]).filter(x => x[1].length);
   const plan = `| ${L('الدفعة | المحتوى | المعايير', 'Batch | Content | Controls')} |\n|---|---|---|\n` + batches.map(([b, v]) => `| ${b} | ${BATCH[b][ar ? 0 : 1]} | ${v.map(z => z.id).join(', ')} |`).join('\n');
   const skipped = all.filter(v => /Not reviewed/.test(v.e)).length;
-  const sum = `**${L('الالتزام', 'Compliance')}: ${pct(c)}%** — ${STS.map(z => `${SN[z]} ${c[z]}`).join(' · ')}\n${L('المتأكدين منه باختبار أو بقراية الكود', 'Confirmed by a test or by reading')}: ${firm(all)}%\n${L('الثغرات المفتوحة', 'Open findings')}: ${SEV.map((z, i) => `${z} ${s[i]}`).join(' · ')}${c.PASS ? `\n${L('المتطبق اتحكم عليه بناءً على', 'What the passes rest on')}: ${basisCount(all)}` : ''}${mr.line ? '\n' + mr.line : ''}`;
-  fs.writeFileSync(path.join(OUT, `${st.date}-1-before.md`), `# ${L('تقرير الأمان: قبل الإصلاح', 'Security report: before')} — ${name}\n\n${st.date} · ${st.branch} @ ${st.head}${st.dirty ? ` (+${st.dirty} ${L('ملف غير محفوظ في git', 'uncommitted files')})` : ''} · ${st.stack}\n\n${sum}\n\n${L('النسبة = المتطبق ÷ (المتطبق + الجزئي + مش متطبق). اليدوي وما لا ينطبق بره الحساب.', 'Compliance = pass / (pass + partial + fail). Manual and N/A are excluded.')}${skipped ? `\n\n**${L('مااتراجعش في الجولة دي', 'Not reviewed in this pass')}: ${skipped}**` : ''}\n\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(all)}\n\n## ${L('الثغرات', 'Findings')}\n\n${findings(all)}\n## ${L('مراجعة الـ methods', 'Method review')}\n\n${mr.md}\n${questions().length ? `## ${L('أسئلة قبل الإصلاح', 'Questions before fixing')}\n\n${askList(questions())}\n\n` : ''}## ${L('خطة الإصلاح (لسه متنفذتش)', 'Fix plan (nothing applied yet)')}\n\n${plan}\n\n## ${L('كل المعايير', 'All controls')}\n\n| ID | ${L('المعيار | الحالة | الخطورة | الدليل', 'Control | Status | Severity | Evidence')} |\n|---|---|---|---|---|\n${all.map(v => `| ${v.id} | ${title(v.id)} | ${shownStatus(v)} | ${v.sev} | ${cell(v.e)} |`).join('\n')}\n\n${L('جرد الـ endpoints', 'Endpoint inventory')}: \`data/endpoints.txt\` · ${L('المكتبات', 'Packages')}: \`data/packages.tsv\`\n`);
+  const sum = `**${L('الالتزام', 'Compliance')}: ${pct(c)}%** — ${STS.map(z => `${SN[z]} ${c[z]}`).join(' · ')}\n${L('المتأكدين منه باختبار أو بقراية الكود', 'Confirmed by a test or by reading')}: ${firm(all)}%\n${L('الثغرات المفتوحة', 'Open findings')}: ${SEV.map((z, i) => `${z} ${s[i]}`).join(' · ')}${c.PASS ? `\n${L('المتطبق اتحكم عليه بناءً على', 'What the passes rest on')}: ${basisCount(all)}` : ''}${mr.line ? '\n' + mr.line : ''}${lr.line ? '\n' + lr.line : ''}`;
+  fs.writeFileSync(path.join(OUT, `${st.date}-1-before.md`), `# ${L('تقرير الأمان: قبل الإصلاح', 'Security report: before')} — ${name}\n\n${st.date} · ${st.branch} @ ${st.head}${st.dirty ? ` (+${st.dirty} ${L('ملف غير محفوظ في git', 'uncommitted files')})` : ''} · ${st.stack}\n\n${sum}\n\n${L('النسبة = المتطبق ÷ (المتطبق + الجزئي + مش متطبق). اليدوي وما لا ينطبق بره الحساب.', 'Compliance = pass / (pass + partial + fail). Manual and N/A are excluded.')}${skipped ? `\n\n**${L('مااتراجعش في الجولة دي', 'Not reviewed in this pass')}: ${skipped}**` : ''}\n\n## ${L('حسب الفئة', 'By category')}\n\n${catTable(all)}\n\n## ${L('الثغرات', 'Findings')}\n\n${findings(all)}\n## ${L('مراجعة الـ methods', 'Method review')}\n\n${mr.md}\n## ${L('مراجعة منطق العمل', 'Business rules')}\n\n${lr.md}\n${questions().length ? `## ${L('أسئلة قبل الإصلاح', 'Questions before fixing')}\n\n${askList(questions())}\n\n` : ''}## ${L('خطة الإصلاح (لسه متنفذتش)', 'Fix plan (nothing applied yet)')}\n\n${plan}\n\n## ${L('كل المعايير', 'All controls')}\n\n| ID | ${L('المعيار | الحالة | الخطورة | الدليل', 'Control | Status | Severity | Evidence')} |\n|---|---|---|---|---|\n${all.map(v => `| ${v.id} | ${title(v.id)} | ${shownStatus(v)} | ${v.sev} | ${cell(v.e)} |`).join('\n')}\n\n${L('جرد الـ endpoints', 'Endpoint inventory')}: \`data/endpoints.txt\` · ${L('المكتبات', 'Packages')}: \`data/packages.tsv\`\n`);
   dash(all); st.done = true; st.phase = 'before'; fs.writeFileSync(p('state.json'), JSON.stringify(st, null, 1));
   if (mr.gone.length) console.log(`(ignored in methods-review.tsv, no such method now: ${mr.gone.slice(0, 10).join(', ')})\n`);
   if (notRead.length) console.log(`⚠ PASS not accepted, the cited code was never read and no test proves it: ${notRead.join(', ')}. Read it with "scan.js read P file:from-to", then run this again.\n`);
