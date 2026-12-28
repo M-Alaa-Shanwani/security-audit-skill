@@ -59,7 +59,7 @@ If a session stops halfway, run `/security-audit` again and it continues.
 | Input and files | SQL and command injection, path traversal, SSRF, uploads |
 | Secrets | Code, configuration, git history, public folders, frontend code |
 | Web | XSS, CSP, CORS, cookies, headers |
-| Packages and CI | Known vulnerabilities, unsupported versions, workflow safety |
+| Packages and CI | Known vulnerabilities, unsupported versions, workflows that run text or code from outsiders |
 | Operations | A list for your team: firewall, backups, key rotation, WAF |
 
 It works best on ABP, ASP.NET Boilerplate / Zero and ASP.NET Core with Angular. On other stacks more of the judgement comes from Claude reading the code and less from the scanner.
@@ -91,6 +91,6 @@ node --test tests/skill.test.mjs tests/live.test.mjs
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
 
-Some ideas on proving findings and verifying fixes were inspired by [Strix](https://github.com/usestrix/strix) (Apache-2.0) and written here in our own words. Other ideas, such as naming the attacker of each finding and triaging other scanners' results, came from Anthropic's [Claude Security plugin](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security). It is proprietary, so none of its text or code is included, and this project is not affiliated with Anthropic.
+Some ideas on proving findings and verifying fixes were inspired by [Strix](https://github.com/usestrix/strix) (Apache-2.0) and written here in our own words. Other ideas, such as naming the attacker of each finding and triaging other scanners' results, came from Anthropic's [Claude Security plugin](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security). It is proprietary, so none of its text or code is included, and this project is not affiliated with Anthropic. Searching for the same cause elsewhere, access that outlives its end, and careful git calls on projects from others were inspired by Cloudflare's [security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT) and written here in our own words and code.
 
 Licensed under the [MIT License](LICENSE).

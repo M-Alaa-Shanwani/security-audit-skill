@@ -21,7 +21,7 @@ if (!fs.existsSync(ROOT) || !fs.statSync(ROOT).isDirectory()) { console.error('N
 const outArg = argv.find(a => a.startsWith('--out=')), DATA = outArg ? path.resolve(outArg.slice(6)) : path.join(ROOT, 'security-reports', 'data');
 
 // ---------------------------------------------------------------- masking
-const { mask, maskConfig, CONFIG } = require('./mask.js');
+const { mask, maskConfig, CONFIG, PROVIDER } = require('./mask.js'), { SAFE } = require('./git.js');
 
 // ---------------------------------------------------------------- read mode
 if (cmd === 'read') {
@@ -42,7 +42,7 @@ if (cmd === 'read') {
 }
 
 // ---------------------------------------------------------------- project files
-const git = (...a) => { const r = spawnSync('git', ['-C', ROOT, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 90000 }); return r.status === 0 ? r.stdout : ''; };
+const git = (...a) => { const r = spawnSync('git', [...SAFE, '-C', ROOT, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 1 << 28, timeout: 90000 }); return r.status === 0 ? r.stdout : ''; };
 const isGit = !!git('rev-parse', '--git-dir').trim();
 const SKIP = /(^|\/)(node_modules|bin|obj|dist|\.angular|\.git|\.claude|\.agents|worktrees|publish|artifacts|_build\w*|coverage|vendor|libs|\.venv|\.playwright-mcp|security-reports|\.security|packages)\//;
 const TEXT = /\.(cs|ts|tsx|js|jsx|vue|html|cshtml|razor|liquid|json|config|ya?ml|xml|env|csproj|props|conf|py|php|java|http|ps1|sh|md|txt|pem|key|sql|rules)$|(^|\/)(Dockerfile[^/]*|\.env[^/]*|\.gitignore)$/i;
@@ -169,7 +169,7 @@ for (const x of src) if (/\.cs$/.test(x.f)) for (const m of x.text.matchAll(/new
 }
 
 // ---------------------------------------------------------------- secrets
-const PLACE = /<[^>]+>|\{\w+\}|CHANGE_?ME|your[-_ ]|xxx+|\*\*\*|placeholder|example|\$\{|\{\{|%\w+%|__\w+__/i, secret = [];
+const PLACE = /<[^>]+>|\{\w+\}|CHANGE_?ME|your[-_ ]|xxx+|\*\*\*|placeholder|example|\$\{|\{\{|%\w+%|__\w+__/i, TOKENS = new RegExp(PROVIDER), secret = [];
 const addS = (kind, x, i, extra = '') => secret.push({ kind, f: x.f, n: i + 1, extra, dev: /Development|\.example|sample/i.test(x.f), tracked: tracked.has(x.f) });
 for (const x of files) {
   if (x.test || /Localization|\/i18n\/|\/locales?\//i.test(x.f)) continue; const cfg = CONFIG.test(x.f), front = /\.(ts|tsx|js|jsx|html|vue)$/.test(x.f);
@@ -178,7 +178,8 @@ for (const x of files) {
     if ((m = l.match(/(?:Password|Pwd)\s*=\s*([^;"'\s]{3,})/i)) && /(Server|Data Source|Host|User Id|Uid)\s*=/i.test(l) && !PLACE.test(m[1])) { const srv = (l.match(/(?:Server|Data Source|Host)\s*=\s*([^;"]+)/i) || [])[1] || ''; addS(/User Id\s*=\s*sa\b/i.test(l) ? 'DB password (sa)' : 'DB password', x, i, srv.trim()); }
     if (/-----BEGIN [A-Z ]*PRIVATE KEY-----(?!["'])/.test(l) || (/\.json$/.test(x.f) && /"private_key"\s*:\s*"-----BEGIN/.test(l))) addS('Private key', x, i);
     if (/(^|[^A-Za-z0-9-])sk-(proj-|ant-)?[A-Za-z0-9_-]{30,}/.test(l)) addS(front ? 'AI API key in frontend' : 'AI API key', x, i);
-    if (/AKIA[0-9A-Z]{16}|gh[pousr]_[0-9A-Za-z]{36}|sk_live_[0-9A-Za-z]{20,}|xox[bpas]-[0-9A-Za-z-]{20,}/.test(l)) addS('Provider token', x, i);
+    if (TOKENS.test(l)) addS('Provider token', x, i);
+    if (/\b(validation|decryption)Key\s*=\s*["'][0-9A-Fa-f]{32,}/i.test(l)) addS('Machine key', x, i);
     if (/AIza[0-9A-Za-z_-]{35}/.test(l)) addS(front ? 'Google key (browser)' : 'Google API key', x, i);
     for (m of l.matchAll(/["']?([\w:]*(?:secret|passphrase|apikey|api_key|signingkey|privatekey|encryptionkey|clientsecret|accesstoken|password))["']?\s*[:=]\s*[$@]*["']([^"']{8,})["']/gi)) if (!PLACE.test(m[2]) && !/\s/.test(m[2]) && (cfg || /\.cs$/.test(x.f)) && !/sk-|AIza|^https?:|Permissions?\.|DisplayName|nameof/.test(m[2]) && (cfg || !/^[A-Za-z][A-Za-z.:_]*$/.test(m[2])) && !/^[A-Za-z.]+:[A-Za-z.:]+$/.test(m[2])) addS('Hard-coded ' + m[1].split(':').pop(), x, i);
   });
@@ -191,22 +192,41 @@ const dbPublic = hits(/(Server|Data Source|Host)\s*=\s*[^;"]*\d{1,3}(\.\d{1,3}){
 const pubFiles = []; // key material inside folders the web server hands out (looked up on disk: ignored files get deployed too)
 (function pub(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name), r = path.relative(ROOT, p).replace(/\\/g, '/'); if (e.isDirectory()) { if (!/(^|\/)(node_modules|\.git|bin|obj|\.angular|\.claude|worktrees|libs)$/.test(r)) pub(p); } else if (/(^|\/)(wwwroot|public|static|assets)\//.test(r) && (/\.(pem|pfx|p12|key|bak|sql)$|\.env$|appsettings.*\.json$/i.test(r) || (/\.json$/.test(r) && fs.statSync(p).size < 20000 && /"private_key"|"service_account"/.test(fs.readFileSync(p, 'utf8'))))) pubFiles.push(r); } })(ROOT);
 const PUBLIC_HEAD = isGit ? git('remote', 'get-url', 'origin').trim().replace(/\/\/[^@/]*@/, '//') : '';
-let hist = [];
-const history = () => new Promise(res => { if (!isGit || cmd !== 'scan') return res(); let o = ''; const p = spawn('git', ['-C', ROOT, 'log', '--all', '--format=', '--name-only', '-G', '(Password|Pwd)=[^;"{*$<]{3,}|"private_key"|sk-proj-[A-Za-z0-9]|AKIA[0-9A-Z]{16}', '--', '*appsettings*.json', '*.config', '*.env', '*.pem', '*service*.ts', '*environment*.ts', '*Controller.cs', '*.yml', '*irebase*.json'], { windowsHide: true }); const t = setTimeout(() => p.kill(), 120000); p.stdout.on('data', d => o += d); p.on('error', () => res()); p.on('close', () => { clearTimeout(t); hist = [...new Set(o.split('\n').filter(f => f && !SKIP.test(f) && !TESTS.test(f)))]; res(); }); });
+let hist = [], histGap = isGit && git('rev-parse', '--is-shallow-repository').trim() === 'true' ? 'shallow clone: run git fetch --unshallow' : '';
+const searchHistory = (pattern, where) => new Promise(res => {
+  let o = '', late = false; const p = spawn('git', [...SAFE, '-C', ROOT, 'log', '--all', '--no-textconv', '--extended-regexp', '--format=', '--name-only', '-G', pattern, '--', ...where], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  const t = setTimeout(() => { late = true; p.kill(); }, 120000), end = code => { clearTimeout(t); if (code !== 0 && !histGap) histGap = late ? 'stopped after 2 minutes' : 'git log failed'; res(o); };
+  p.stdout.on('data', d => o += d); p.on('error', () => end(1)); p.on('close', end);
+});
+const history = async () => {
+  if (!isGit || cmd !== 'scan' || !git('rev-parse', '--verify', 'HEAD')) return;
+  const found = await Promise.all([
+    searchHistory('(Password|Pwd)=[^;"{*$<]{3,}|"private_key"|sk-proj-[A-Za-z0-9]|AIza[0-9A-Za-z_-]{35}', ['*appsettings*.json', '*.config', '*.env', '*.pem', '*service*.ts', '*environment*.ts', '*Controller.cs', '*.yml', '*irebase*.json']),
+    searchHistory(PROVIDER + '|(validation|decryption)Key="[0-9A-Fa-f]{32,}', ['*.cs', '*.ts', '*.js', '*.json', '*.config', '*.env', '*.env.*', '*.yml', '*.yaml', '*.xml', '*.ps1', '*.sh', '*.py', '*.php', '*.java', '*.md', '*Dockerfile*']),
+  ]);
+  hist = [...new Set(found.join('\n').split('\n').filter(f => f && !SKIP.test(f) && !TESTS.test(f)))];
+};
 
 // ---------------------------------------------------------------- package audits (parallel)
 const run = (c, a, cwd, ms = 200000) => new Promise(res => { let o = ''; const p = spawn(c, a, { cwd, shell: process.platform === 'win32', windowsHide: true }); const t = setTimeout(() => { p.kill(); res(''); }, ms); p.stdout.on('data', d => o += d); p.on('error', () => { clearTimeout(t); res(''); }); p.on('close', () => { clearTimeout(t); res(o); }); });
+// a workspace keeps one lock file above its packages
+const LOCKS = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'];
+const lockDir = (dir, has = f => fs.existsSync(path.join(ROOT, f))) => { for (let d = dir; ; d = path.posix.dirname(d)) { if (LOCKS.some(l => has(path.posix.join(d, l)))) return d; if (d === '.') return null; } };
 async function depsAudit() {
   if (flags.has('--no-deps')) return { note: 'skipped (--no-deps)', rows: [], ran: [] };
-  const jobs = [], rows = [], ran = [], failed = []; const web = csproj.filter(x => /Sdk="Microsoft\.NET\.Sdk\.Web"/.test(x.text)), sln = fs.readdirSync(ROOT).find(f => /\.slnx?$/.test(f)), targets = web.length && web.length < 4 ? web.map(x => x.f) : [sln || csproj[0]?.f];
-  if (csproj.length) for (const tg of targets) jobs.push(run('dotnet', ['list', `"${tg}"`, 'package', '--vulnerable', '--include-transitive', '--no-restore'].filter(Boolean), ROOT).then(o => {
+  const jobs = [], rows = [], ran = [], failed = []; const web = csproj.filter(x => /Sdk="Microsoft\.NET\.Sdk\.Web"/.test(x.text)), sln = list.filter(f => /\.slnx?$/.test(f)).sort((a, b) => a.split('/').length - b.split('/').length)[0], targets = web.length && web.length < 4 ? web.map(x => x.f) : sln ? [sln] : csproj.slice(0, 12).map(x => x.f);
+  if (!sln && web.length !== targets.length && csproj.length > 12) failed.push(`dotnet: ${csproj.length - 12} projects without a solution file`);
+  const win = process.platform === 'win32', quoted = f => win ? `"${f}"` : f; // Windows starts these through a shell
+  if (csproj.length) for (const tg of targets) if (win && /[&|<>^%"!`]/.test(tg)) failed.push('dotnet: ' + tg); else jobs.push(run('dotnet', ['list', quoted(tg), 'package', '--vulnerable', '--include-transitive', '--no-restore'].filter(Boolean), ROOT).then(o => {
     if (!/vulnerable packages/i.test(o)) return failed.push('dotnet (run dotnet restore first)'); ran.push('dotnet'); let pkg = ''; const m = {};
     for (const l of o.split(/\r?\n/)) { const p = l.match(/^\s*>\s+(\S+)\s+(.*)$/), sev = l.match(/\b(Critical|High|Moderate|Low)\b/); if (p) pkg = p[1] + ' ' + ((p[2].match(/[\d][\w.\-]*/g) || []).filter(v => /^\d+\./.test(v)).pop() || ''); if (sev && pkg) (m[pkg] ||= new Set()).add(sev[1]); }
     for (const [k, s] of Object.entries(m)) rows.push({ eco: 'nuget', name: k, sev: ['Critical', 'High', 'Moderate', 'Low'].find(z => s.has(z)), fix: '' });
   }));
-  for (const p of pkgs.filter(p => Object.keys(p.deps).length && !/(^|\/)(wwwroot|HttpApi\.Host)/.test(p.dir))) {
-    const d = path.join(ROOT, p.dir), npm = fs.existsSync(path.join(d, 'package-lock.json')), yarn = fs.existsSync(path.join(d, 'yarn.lock')); if (!npm && !yarn) continue;
-    jobs.push(npm ? run('npm', ['audit', '--omit=dev', '--json'], d).then(o => { try { const v = JSON.parse(o).vulnerabilities; ran.push('npm:' + p.dir); for (const x of Object.values(v)) rows.push({ eco: p.dir, name: x.name + ' ' + x.range.slice(0, 40), sev: x.severity[0].toUpperCase() + x.severity.slice(1), fix: x.fixAvailable && x.fixAvailable.version ? `${x.fixAvailable.name}@${x.fixAvailable.version}` : x.fixAvailable ? 'npm audit fix' : 'no fix' }); } catch { failed.push('npm:' + p.dir); } })
+  const apps = new Set();
+  for (const p of pkgs.filter(p => Object.keys(p.deps).length && !/(^|\/)(wwwroot|HttpApi\.Host)/.test(p.dir))) { const at = lockDir(p.dir); at === null ? failed.push(`no lock file:${p.dir}`) : apps.add(at); }
+  for (const p of [...apps].map(dir => ({ dir }))) {
+    const d = path.join(ROOT, p.dir), npm = fs.existsSync(path.join(d, 'package-lock.json')), yarn = fs.existsSync(path.join(d, 'yarn.lock')); if (!npm && !yarn) { failed.push(`pnpm:${p.dir} (run pnpm audit --prod)`); continue; }
+    jobs.push(npm ? run('npm', ['audit', '--omit=dev', '--json'], d).then(o => { try { const v = JSON.parse(o).vulnerabilities; if (!v) throw new Error('no answer from the registry'); ran.push('npm:' + p.dir); for (const x of Object.values(v)) rows.push({ eco: p.dir, name: x.name + ' ' + x.range.slice(0, 40), sev: x.severity[0].toUpperCase() + x.severity.slice(1), fix: x.fixAvailable && x.fixAvailable.version ? `${x.fixAvailable.name}@${x.fixAvailable.version}` : x.fixAvailable ? 'npm audit fix' : 'no fix' }); } catch { failed.push('npm:' + p.dir); } })
       : run('yarn', ['audit', '--groups', 'dependencies', '--json'], d).then(o => { const seen = {}; for (const l of o.split('\n')) { try { const j = JSON.parse(l); if (j.type === 'auditAdvisory') { const a = j.data.advisory; seen[a.module_name] = { eco: p.dir, name: a.module_name, sev: a.severity[0].toUpperCase() + a.severity.slice(1), fix: a.patched_versions }; } if (j.type === 'auditSummary') seen.__ok = 1; } catch { } } if (!seen.__ok) return failed.push('yarn:' + p.dir); delete seen.__ok; ran.push('yarn:' + p.dir); rows.push(...Object.values(seen)); }));
   }
   await Promise.all(jobs);
@@ -225,13 +245,30 @@ const ev = (id, re, o = {}) => { let h = hits(re, o); if (!o.dto) h = h.filter(x
 const EOL = { net5: '2022-05-10', net6: '2024-11-12', net7: '2024-05-14', net8: '2026-11-10', net9: '2026-11-10', net10: '2028-11-14', ng17: '2025-05-15', ng18: '2025-11-21', ng19: '2026-05-19', ng20: '2026-11-28', ng21: '2027-05-19', node16: '2023-09-11', node18: '2025-04-30', node20: '2026-04-30', node22: '2027-04-30', node24: '2028-04-30' };
 const today = new Date().toISOString().slice(0, 10);
 
+// GitHub workflows: ${{ }} is pasted into the script before the shell sees it, so a pull request title can be a command. In env: it is only a value.
+function workflowHoles(wf) {
+  const OUT = /\$\{\{[^}]*(github\.head_ref|github\.event\.(pull_request\.(title|body|head\.(ref|label|repo\.\w+))|(issue|discussion)\.(title|body)|(comment|review)\.body|head_commit\.(message|author\.\w+)|workflow_run\.(head_branch|display_title)))/, run = [], checkout = [];
+  for (const x of wf) {
+    if (!/^\.github\//.test(x.f)) continue;
+    const outside = /\b(pull_request_target|issue_comment|issues|discussion|workflow_run)\b/.test(x.text), prt = /\b(pull_request_target|workflow_run)\b/.test(x.text); let block = -1;
+    x.lines.forEach((l, i) => {
+      if (!l.trim()) return; const m = l.match(/^(\s*(?:-\s+)?)(run|script):\s*(.*)$/), at = l.match(/^\s*(?:-\s+)?/)[0].length;
+      if (m) block = m[1].length; else if (block >= 0 && at <= block) block = -1;
+      const h = { f: x.f, n: i + 1, outside }; if (block >= 0 && !/^\s*#/.test(l) && OUT.test(l)) run.push(h);
+      if (prt && block < 0 && /^\s*(-\s+)?ref:.*(pull_request\.head\.(sha|ref)|github\.head_ref|refs\/pull\/|workflow_run\.head_(sha|branch))/.test(l)) checkout.push(h);
+    });
+  }
+  return { run, checkout };
+}
+
 function decide(dep) {
   const CS = /\.cs$/, FE = /\.(ts|tsx|jsx|vue|html)$/, SET = /\.json$/, prodCfg = /(^|\/)(appsettings\.(Production|publish|Release)\.json|environment\.prod\.ts|web\.config)$/i, SHIP = /^(?!.*(Development|local)).*appsettings.*\.json$/i;
   // secrets
   const real = secret.filter(s => s.tracked && !/browser/.test(s.kind)), hard = real.filter(s => !s.dev);
-  if (hard.length) set('CF-01', 'FAIL', hard.some(s => /DB|Private|AI|Provider/.test(s.kind)) ? 'Critical' : 'High', [...new Set(hard.map(s => `${s.kind} ${short(s.f)}:${s.n}`))].slice(0, 8).join('; ') + (hist.length ? ` · git history: ${hist.slice(0, 5).map(short).join(', ')}` : ''));
+  if (hard.length) set('CF-01', 'FAIL', hard.some(s => /DB|Private|AI|Provider|Machine/.test(s.kind)) ? 'Critical' : 'High', [...new Set(hard.map(s => `${s.kind} ${short(s.f)}:${s.n}`))].slice(0, 8).join('; ') + (hist.length ? ` · git history: ${hist.slice(0, 5).map(short).join(', ')}` : ''));
   else if (real.length || hist.length) set('CF-01', 'PARTIAL', 'High', `HEAD clean of production secrets${real.length ? '; dev config: ' + real.slice(0, 3).map(s => short(s.f) + ':' + s.n).join(', ') : ''}${hist.length ? `; still in git history (valid until rotated): ${hist.slice(0, 6).map(short).join(', ')}` : ''}`);
-  else set('CF-01', 'PASS', '', `No secret patterns in ${files.length} files or git history`);
+  else if (histGap) set('CF-01', 'MANUAL', '', `No secret patterns in ${files.length} files, but the git history was not searched to the end (${histGap})`);
+  else set('CF-01', 'PASS', '', `No secret patterns in ${files.length} files${isGit && cmd === 'scan' ? ' or git history' : ''}`);
   pubFiles.length ? set('CF-09', 'FAIL', 'Critical', pubFiles.slice(0, 6).join('; ')) : set('CF-09', 'PASS', '', 'No key/cert/config/backup files under wwwroot, public, static, assets');
   const oldDb = isGit && !dbPublic.length ? hist.filter(f => /appsettings/.test(f)) : [];
   dbPublic.length ? set('OP-02', 'FAIL', 'Critical', `DB on public address ${[...new Set(dbPublic.map(d => d.srv))].slice(0, 4).join(', ')} (${locs(dbPublic, 3)})`) : set('OP-02', 'MANUAL', '', oldDb.length ? 'No public DB address in HEAD, but earlier commits held connection strings: confirm the DB port is closed to the internet and the login was rotated' : 'No public DB address in config; confirm the DB port is not reachable from the internet');
@@ -264,7 +301,7 @@ function decide(dep) {
   // injection and crypto: absence of the sink is the proof
   const raw = none('IN-01', /FromSqlRaw|ExecuteSqlRaw|SqlQueryRaw|new SqlCommand|CommandText\s*=|cursor\.execute\(\s*f|\.query\(\s*`[^`]*\$\{/, {}, 'Raw SQL APIs'); if (raw.length) { const bad = raw.filter(h => /(\$"[^"]*\{|"\s*\+|`[^`]*\$\{|execute\(\s*f)/.test(h.t)); bad.length ? set('IN-01', 'FAIL', 'Critical', 'SQL built from strings: ' + locs(bad)) : E['IN-01'] = raw; }
   const ex = none('IN-03', /Process\.Start\(|ProcessStartInfo|child_process|CSharpScript|[^\w.]eval\(|new Function\(|shell=True/, { notFile: /(^|\/)(tools|scripts|wwwroot)\/|gulpfile|webpack/ }, 'Command/code execution APIs'); if (ex.length) E['IN-03'] = ex;
-  const des = none('IN-06', /BinaryFormatter|TypeNameHandling\.(All|Auto|Objects)|NetDataContractSerializer|LosFormatter|pickle\.loads|yaml\.load\(|ObjectInputStream/, {}, 'Unsafe deserializers'); if (des.length) set('IN-06', 'FAIL', 'High', locs(des));
+  const des = none('IN-06', /BinaryFormatter|TypeNameHandling\.(All|Auto|Objects)|NetDataContractSerializer|LosFormatter|ObjectStateFormatter|SoapFormatter|enableViewStateMac\s*=\s*"?false|pickle\.loads|yaml\.load\(|ObjectInputStream/i, {}, 'Unsafe deserializers'); if (des.length) set('IN-06', 'FAIL', 'High', locs(des));
   const xx = hits(/DtdProcessing\.Parse|XmlResolver\s*=\s*new/, { file: CS }); xx.length ? set('IN-07', 'FAIL', 'High', locs(xx)) : set('IN-07', 'PASS', '', 'No DTD processing or XmlResolver enabled (.NET default is safe)');
   const ns = hits(/MongoClient|LdapConnection|DirectorySearcher|\$where/, {}); ns.length ? E['IN-08'] = ns : set('IN-08', 'N/A', '', 'No NoSQL/LDAP client in code');
   const wk = hits(/MD5\.|SHA1\.|MD5CryptoServiceProvider|TripleDES|\bDES\.Create|CipherMode\.ECB|new (System\.)?Random\(|Random\.Shared|Math\.random\(/, { notFile: /wwwroot|\.(html|liquid)$/ }), wkS = wk.filter(h => /otp|code|token|password|secret|key|salt/i.test(h.t)); !wk.length ? set('CR-03', 'PASS', '', 'No weak hash/cipher/Random in source') : wkS.length ? set('CR-03', 'FAIL', 'High', 'Weak randomness/hash near codes or secrets: ' + locs(wkS)) : E['CR-03'] = wk;
@@ -282,12 +319,14 @@ function decide(dep) {
   const li = hits(/\b_?[Ll]ogger\.Log\w+\(\s*(ex\w*,\s*)?\$"/, { file: CS }); li.length ? set('LG-03', 'PARTIAL', 'Low', `${li.length} interpolated log messages: ` + locs(li)) : hits(/\b_?[Ll]ogger\.Log/, { file: CS }).length ? set('LG-03', 'PASS', '', 'No interpolated log messages') : set('LG-03', 'N/A', '', 'No logging calls in the source');
   // supply
   const crit = dep.rows.filter(r => /Critical|High/.test(r.sev));
-  if (dep.ran.length) crit.length ? set('SC-01', 'FAIL', crit.some(r => r.sev === 'Critical') ? 'Critical' : 'High', `${crit.length} packages Critical/High: ` + crit.sort((a, b) => a.sev.localeCompare(b.sev) || ['used in code', 'direct', 'transitive'].indexOf(a.use) - ['used in code', 'direct', 'transitive'].indexOf(b.use)).slice(0, 9).map(r => `${r.name} (${r.sev}, ${r.use}${r.fix ? ' → ' + r.fix : ''})`).join('; ')) : set('SC-01', 'PASS', '', 'No Critical/High: ' + dep.ran.join(', '));
+  if (dep.ran.length) crit.length ? set('SC-01', 'FAIL', crit.some(r => r.sev === 'Critical') ? 'Critical' : 'High', `${crit.length} packages Critical/High: ` + crit.sort((a, b) => a.sev.localeCompare(b.sev) || ['used in code', 'direct', 'transitive'].indexOf(a.use) - ['used in code', 'direct', 'transitive'].indexOf(b.use)).slice(0, 9).map(r => `${r.name} (${r.sev}, ${r.use}${r.fix ? ' → ' + r.fix : ''})`).join('; ')) : dep.failed.length ? set('SC-01', 'MANUAL', '', `Not all packages were audited: ${dep.failed.join(', ')}. No Critical/High in: ${dep.ran.join(', ')}`) : set('SC-01', 'PASS', '', 'No Critical/High: ' + dep.ran.join(', '));
   else set('SC-01', 'MANUAL', '', `Package audit not run (${dep.note || (dep.failed || []).join(', ') || 'no manifests'}); run: dotnet list package --vulnerable --include-transitive / npm audit --omit=dev`);
   if (dep.failed && dep.failed.length && V['SC-01'].s !== 'MANUAL') V['SC-01'].e += ` · not audited: ${dep.failed.join(', ')}`;
-  const lk = pkgs.filter(p => Object.keys(p.deps).length > 2).map(p => { const n = z => tracked.has(path.posix.join(p.dir, z)); return { d: p.dir, l: ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'].filter(n) }; }); !lk.length ? (csproj.length ? set('SC-02', 'PASS', '', 'No JS packages; NuGet versions pinned in csproj') : set('SC-02', 'MANUAL', '', 'No package manifests in the source: check the real repository')) : lk.some(x => !x.l.length) ? set('SC-02', 'FAIL', 'Low', 'No lock file: ' + lk.filter(x => !x.l.length).map(x => x.d).join(', ')) : lk.some(x => x.l.length > 1) ? set('SC-02', 'PARTIAL', 'Low', 'Two lock files: ' + lk.filter(x => x.l.length > 1).map(x => x.d).join(', ')) : set('SC-02', 'PASS', '', lk.map(x => x.d + '/' + x.l[0]).join(', '));
+  const lk = pkgs.filter(p => Object.keys(p.deps).length > 2).map(p => { const n = z => tracked.has(path.posix.join(p.dir, z)); const at = lockDir(p.dir, z => tracked.has(z)); return { d: p.dir, l: at === null ? [] : LOCKS.filter(z => n(path.posix.relative(p.dir, path.posix.join(at, z)))) }; }); !lk.length ? (csproj.length ? set('SC-02', 'PASS', '', 'No JS packages; NuGet versions pinned in csproj') : set('SC-02', 'MANUAL', '', 'No package manifests in the source: check the real repository')) : lk.some(x => !x.l.length) ? set('SC-02', 'FAIL', 'Low', 'No lock file: ' + lk.filter(x => !x.l.length).map(x => x.d).join(', ')) : lk.some(x => x.l.length > 1) ? set('SC-02', 'PARTIAL', 'Low', 'Two lock files: ' + lk.filter(x => x.l.length > 1).map(x => x.d).join(', ')) : set('SC-02', 'PASS', '', lk.map(x => x.d + '/' + x.l[0]).join(', '));
   const nodeImg = hits(/FROM\s+node:(\d+)/i, { file: /Dockerfile/ }).map(h => 'node' + h.t.match(/node:(\d+)/i)[1]), vers = [...tfms.map(t => 'net' + parseInt(t.slice(3))), ...ngApps.map(p => 'ng' + (p.deps['@angular/core'].match(/\d+/) || [])[0]), ...nodeImg], old = [...new Set(vers)].filter(v => EOL[v] && EOL[v] < today); vers.length ? old.length ? set('SC-03', 'FAIL', 'High', old.map(v => `${v.replace('ng', 'Angular ').replace('node', 'Node ').replace(/^net/, '.NET ')} support ended ${EOL[v]}`).join('; ') + ' (confirm on the vendor page)') : set('SC-03', 'PASS', '', [...new Set(vers)].join(', ') + ' in support') : set('SC-03', 'MANUAL', '', 'Framework versions not detected');
-  const wf = files.filter(x => /^\.github\/workflows\/|azure-pipelines|\.gitlab-ci/.test(x.f)); if (!wf.length) set('SC-04', 'N/A', '', 'No CI pipeline files'); else { const bad = hits(/uses:\s*\S+@(main|master)\b|pull_request_target/, { pool: wf }); bad.length ? set('SC-04', 'PARTIAL', 'Medium', locs(bad)) : set('SC-04', 'PASS', '', `${wf.length} workflow files: no unpinned actions or pull_request_target`); }
+  const wf = files.filter(x => /^\.github\/workflows\/|azure-pipelines|\.gitlab-ci/.test(x.f)); if (!wf.length) set('SC-04', 'N/A', '', 'No CI pipeline files'); else { const bad = hits(/uses:\s*\S+@(main|master)\b|pull_request_target/, { pool: wf }); const { run: inj, checkout } = workflowHoles(wf), rights = hits(/(^|\n)\s*permissions:\s*write-all/, { pool: wf }), all = inj.concat(checkout);
+    all.length ? set('SC-04', 'FAIL', all.some(h => h.outside) ? 'High' : 'Medium', [inj.length && 'Text that an outsider writes is put into a command: ' + locs(inj), checkout.length && 'Code of a pull request is checked out with the rights of the repository: ' + locs(checkout)].filter(Boolean).join('; '))
+      : bad.length || rights.length ? set('SC-04', 'PARTIAL', 'Medium', locs(bad.concat(rights))) : set('SC-04', 'PASS', '', `${wf.length} workflow files: no action on a moving branch, no pull_request_target, no outside text in commands`); }
   const sca = files.filter(x => /dependabot\.ya?ml|renovate|codeql|gitleaks|semgrep/i.test(x.f) || (/workflows/.test(x.f) && /codeql|gitleaks|semgrep|trivy/i.test(x.text))); sca.length ? set('SC-05', 'PASS', '', sca.map(x => x.f).slice(0, 3).join(', ')) : set('SC-05', 'MANUAL', '', 'No automated scanning config found: optional, the owner decides');
   const df = files.filter(x => /(^|\/)Dockerfile$/.test(x.f)), root = df.filter(x => !/^USER\s/m.test(x.text) && !/nginx-unprivileged/.test(x.text)); !df.length ? set('CF-08', 'N/A', '', 'No Dockerfiles') : root.length ? set('CF-08', 'PARTIAL', 'Low', 'Containers run as root: ' + root.map(x => x.f).slice(0, 5).join(', ')) : set('CF-08', 'PASS', '', `${df.length} Dockerfiles set a non-root user`);
 
@@ -310,6 +349,7 @@ function decide(dep) {
   ev('AU-04', /Require\w*Mfa|RequiresTwoFactor|TwoFactorSignIn|IsTwoFactorEnabled|TwoFactorEnabled\s*[)&]/, { file: CS });
   ev('AU-07', /connect\/revo|RevokeAsync|TryRevoke|SignOutAsync|UpdateSecurityStampAsync|\.logOut\(|logout\(/i, { file: /\.(cs|ts)$/ });
   ev('AU-08', /GeneratePasswordResetToken\w*|ResetPassword\w*\(|SendPasswordReset\w*|TokenLifespan/, { file: CS });
+  ev('AU-08', /Request\.(Host|GetDisplayUrl|GetEncodedUrl)\b|X-Forwarded-Host/, { file: CS }); // a link in a mail that is built from the address the visitor sent
   ev('AU-09', /\w*Check\w*Exist\w*(Email|Phone|User)\w*|\w*Exists?(Email|Phone|User)\w*|UserNotFound|EmailNotFound|IsRegistered\w*|AlreadyRegistered/, { file: CS });
   ev('AU-10', /RandomNumberGenerator|new (System\.)?Random|const\b.*(MaxWrong|MaxAttempts|CodeLength|MaxSends)|(CodeLifetime|ResendCooldown|SendWindow)\s*=|[Oo]tp\w*(Expir|Attempt)\w*\s*[=<>]/, { file: CS });
   ev('AU-10', /\b(Submit)?[Vv]erif\w*(Code|Phone|Otp)\w*\(/, { file: CS });
@@ -323,6 +363,7 @@ function decide(dep) {
   ev('IN-09', /[^\w]Redirect\((?!\s*["$])\w|LocalRedirect|window\.location(\.href)?\s*=\s*(?!["'`])/, { file: /\.(cs|ts)$/ });
   ev('IN-10', /RazorLight|RazorEngine|CompileRender|FluidParser|\.TryParse\([^)]*(template|content|html)|Template\.Parse|Handlebars\.compile/i, { file: CS });
   ev('IN-11', /robots\.txt|sitemap|\.nginx|WriteAllText\w*\(/i, { file: CS });
+  ev('IN-11', /ExcelPackage|XLWorkbook|MiniExcel|CsvWriter|NpoiExcel|text\/csv/, { file: CS });
   ev('XS-01', /bypassSecurityTrust\w+\(|\[innerHTML\]|\.innerHTML\s*=(?!\s*["'`]{2})|insertAdjacentHTML|document\.write|v-html|dangerouslySetInnerHTML/, { file: /\.(ts|html|js|vue|tsx)$/, notFile: /wwwroot\/(libs|js\/vendor)|(^|\/)docs?\// });
   ev('XS-02', /Html\.Raw\(|MarkupString|\|\s*raw\b/, { file: /\.(cshtml|razor|cs|liquid)$/ });
   ev('XS-03', /Content-Security-Policy|script-src|autoCsp/, {});

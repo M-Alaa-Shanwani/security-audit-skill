@@ -57,6 +57,16 @@ State the invariant and look for the path that breaks it: value is conserved (li
 - *Server-side requests to an address from outside* (image from URL, webhook test): allowlist, no internal addresses, checked again after redirects.
 - *Two at once:* the same coupon, refund, stock or code from two requests in the same second.
 
+**States that end.** For each thing that grants access (session, refresh token, API key, one-time code, invite, share link, role, membership) ask what ends it: logout, password change, role removed, account disabled or deleted, expiry. Then look for a reader that does not notice: a token that still carries the old role, a cached permission, an open SignalR connection, a queued job, a second login path. An invite checks again that its sender may still invite, takes the role from the stored invite and not from the request, and works once. How long the old state survives decides the severity; a short-lived access token that ends by itself is normal, say how long.
+
+**The second id.** A check on the main record does not cover the others named in the same request: address of an order, attachment of a message, parent category, target wallet, warehouse. Each one is loaded for this caller before it is linked.
+
+**Addresses, caches, files.** A link in a mail (reset, confirm, invite) built from the request's `Host` or `X-Forwarded-Host` sends the token to whoever chose that header: it must come from the settings, or `AllowedHosts` must be a real list. A cache key carries everything the answer depends on: tenant, user, role, language. An export or report obeys the same permission and filter as the screen, and so does the download of the finished file.
+
+**Same cause elsewhere.** A hole is rarely alone. Search for the same helper, the same missing filter, the same copied block, the other handlers of the class and the other callers of the method. A hit counts only when the same attacker reaches it and nothing stops it there; note the line that protects the others. After a fix from git history: does it cover every caller, or only the one that was reported?
+
+**What the project promises.** README, API documents and comments often state a rule ("only the owner can cancel", "codes work once"). Take the rules about access and money and look for one path that breaks each. The rule is a claim to test, not evidence.
+
 **Uploads.** Extension taken from the client name (`.aspx`, `.html`, `.svg`) is FAIL; image re-encoding is strong evidence for PASS. ID photos or invoices under `wwwroot` are FAIL for CR-02/FU-02. Check delete and copy paths, not only upload.
 
 **Web.** `frame-ancestors` alone is not a CSP (PARTIAL). `[innerHTML]` is sanitized by Angular; `bypassSecurityTrustHtml` is not. Named rate-limit policies protect only endpoints that carry them (`EnableRateLimiting`/`RequireRateLimiting`): check login, OTP and anonymous writes one by one. Rate limits keyed by `RemoteIpAddress` behind a proxy count the proxy, not the visitor. Also check who escapes the limiter: signed-in callers on login and code routes, the same path with a trailing slash or other case, and the package login routes.

@@ -22,7 +22,7 @@ exports.find = {
 'SC-01':{t:'CODE',b:6,ar:['ثغرات معروفة وليها أدوات استغلال جاهزة','حدّث الإصدارات المذكورة واعمل build واختبارات'],en:['Publicly known vulnerabilities with ready exploits','Upgrade the listed versions, build and test']},
 'SC-02':{t:'CODE',b:6,ar:['إصدارات مختلفة بين الأجهزة والسيرفر','ملف قفل واحد بس لكل تطبيق'],en:['Different versions between machines and server','Keep one lock file per app']},
 'SC-03':{t:'MANUAL',b:0,ar:['مفيش تحديثات أمان جديدة للإصدار ده','خطط لترقية لإصدار مدعوم كشغلانة لوحدها'],en:['No more security patches for this version','Plan an upgrade as its own project']},
-'SC-04':{t:'CODE',b:6,ar:['خطوات الـ CI ممكن تتغير من بره','ثبّت الإصدارات بـ SHA'],en:['CI steps can change under you','Pin actions by SHA']},
+'SC-04':{t:'CODE',b:6,ar:['خطوات الـ CI ممكن تتغير من بره','ثبّت الإصدارات بـ SHA، ومرّر أي نص جاي من بره عن طريق env مش جوه الأمر، وماتشغلش كود pull request بصلاحيات الـ repo'],en:['CI steps can change under you','Pin actions by SHA, pass outside text through env instead of the command, and never run pull request code with the rights of the repository']},
 'CF-08':{t:'CODE',b:6,ar:['لو الـ container اتخترق، المهاجم root جواه','ضيف USER غير root'],en:['A compromised container gives root inside it','Add a non-root USER']},
 'RL-01':{t:'CODE',b:5,ar:['مفيش حد لعدد الطلبات، فالتخمين والإغراق ممكنين','فعّل UseRateLimiter في الـ pipeline بحدود أشد على الدخول والأكواد'],en:['No request limit is active, so guessing and flooding are possible','Enable UseRateLimiter in the pipeline, with stricter limits on login and codes']},
 'IN-01':{t:'CODE',b:3,ar:['قراية أو تعديل قاعدة البيانات كلها','استخدم parameters'],en:['Full read/write of the database','Use parameters']},

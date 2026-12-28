@@ -64,9 +64,11 @@ Format per control: requirement → how to check → PASS when.
 
 **AU-07 Logout and revocation.** Logout invalidates the server-side session/refresh token; refresh tokens rotate and can be revoked; password change revokes other sessions.
 - PASS when: server-side invalidation exists.
+- Disabling an account, removing a role and changing a password end what is already open: sessions, refresh tokens, cached permissions, live connections.
 
 **AU-08 Secure password reset.** Reset tokens are random (≥ 128 bits), single-use, expire ≤ 1 hour; response does not reveal whether the email exists.
 - PASS when: all four hold.
+- The link is built from a configured address, not from the `Host` or `X-Forwarded-Host` of the request.
 
 **AU-10 Custom login flows have the same protections as password login.** OTP / magic-link / phone / social / custom OAuth grant types: attempt counter per user and per code, lockout or backoff, code ≥ 6 digits from a CSPRNG, expiry ≤ 5–10 min, single use, invalidated after N wrong attempts, rate limit on the "send code" endpoint.
 - Why: frameworks apply lockout to the built-in password flow only. A 4–6 digit code with no attempt limit is brute-forced in minutes.
@@ -107,6 +109,7 @@ Format per control: requirement → how to check → PASS when.
 **IN-05 SSRF.** Server-side HTTP requests to user-supplied URLs use an allowlist of hosts and block internal/metadata IPs (127.0.0.0/8, 10/8, 172.16/12, 192.168/16, 169.254.169.254).
 
 **IN-06 Unsafe deserialization.** No `BinaryFormatter`, no polymorphic type handling from untrusted JSON (`TypeNameHandling.All/Auto`), no `pickle`/`yaml.load` on user data, no Java native deserialization of input.
+- Web Forms / .NET Framework: ViewState MAC on, no fixed `machineKey` in the repository (a known key turns ViewState into code execution).
 
 **IN-07 XML (XXE).** XML parsers disable DTD/external entities.
 
@@ -117,6 +120,7 @@ Format per control: requirement → how to check → PASS when.
 **IN-10 Template injection (SSTI).** User-editable content (CMS pages, email templates, product descriptions) is never compiled/evaluated as a template: no runtime Razor (`RazorLight`, `RazorEngine`, `Engine.Razor`, `CompileRenderAsync`), Scriban/Liquid/Handlebars with user-controlled templates and unrestricted model access. Attack probe: `@(6*7)`, `{{7*7}}`.
 
 **IN-11 Injection into generated files and external commands.** Values written into generated files (`robots.txt`, `sitemap.xml`, `web.config`, nginx/DNS/hosting configs) or passed to CLIs/hosting-panel APIs are validated against a strict format (e.g. hostname regex) — newlines, `&`, `|`, `;`, `"`, `..`, `<`, `>` rejected. Test values: `a && echo test`, `example.com" & hostname & "`, a value with a new line followed by an extra directive.
+- Excel and CSV exports: a cell from user input that starts with `=`, `+`, `-`, `@` or a tab is written as text, otherwise it runs as a formula on the computer of the employee who opens it.
 
 **IN-12 Path traversal variants.** Any file name/path from input — including on **delete** and **copy** operations (`oldFileName`, `fileName`, `path`) — is reduced to `Path.GetFileName`, or resolved with `Path.GetFullPath` and checked to start with the base folder. Must defeat: `../`, `..\`, URL-encoded `..%2F`, `....//`, absolute paths `C:\`, device names `CON`, mixed `x.txt\..\shell.aspx`.
 
@@ -241,12 +245,14 @@ Automated scanners miss these; attackers love them. Read the handlers.
 
 **SC-01 No known vulnerable dependencies.** Dependency audit shows no Critical/High vulnerabilities in production dependencies.
 - Record the command, counts by severity, top packages.
+- PASS only when every package set was audited. No connection, no lock file or a failed restore → MANUAL, naming what is missing.
 
 **SC-02 Lock files committed.** `package-lock.json`/`yarn.lock`/`pnpm-lock.yaml`, `packages.lock.json` or pinned versions; CI installs with `npm ci`.
 
 **SC-03 Framework support.** Runtime and framework versions are still supported (not end-of-life). E.g. .NET versions out of support, Angular versions out of LTS, Node EOL.
 
 **SC-04 CI/CD security.** Pipeline secrets stored in the CI secret store; third-party actions pinned to a version/SHA; no `pull_request_target` running untrusted code.
+- Outside text (pull request title, branch name, comment) reaches a script only through `env:`, never as `${{ }}` inside `run:` or `script:`. `pull_request_target` and `workflow_run` never check out pull request code. `permissions:` lists what the job needs, not `write-all`.
 
 **SC-05 Automated security scanning** in CI (Dependabot/Renovate, SAST like CodeQL/Semgrep, secret scanning). Optional: its absence is the owner's decision (MANUAL), not a finding to fix.
 
