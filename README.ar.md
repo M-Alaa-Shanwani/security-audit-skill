@@ -60,7 +60,7 @@ cd security-audit-skill
 ## للتطوير
 `skills/security-audit/scripts`: `scan.js` (الفحص والملخص)، `methods.js` (مراجعة الـ methods)، `report.js` (التقارير)، `triage.js` (نتايج الأدوات التانية)، `live.js` (التجربة على التطبيق الشغال)، `server-check.ps1` (فحص السيرفر)، `team.js` (توزيع الشغل على الـ agents)، `ci-review.js` (مراجعة الـ pull requests)، `render-dashboard.js` (اللوحة)، `check-changes.js` (التحذير التلقائي)، `controls.js` (المعايير)، `texts.js` (النصوص الجاهزة). الاختبارات: `node --test tests/skill.test.mjs tests/live.test.mjs`.
 
-جزء من أفكار التأكد من الثغرات والتحقق من الإصلاح مستوحى من [Strix](https://github.com/usestrix/strix) (Apache-2.0)، ومكتوب هنا بصياغتنا. وأفكار تانية، زي تحديد مين يقدر يستغل كل ثغرة ومراجعة نتايج الأدوات التانية، جاية من [Claude Security](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security) بتاع Anthropic. رخصته مغلقة، فمفيش هنا أي نص أو كود منه، والمشروع ده مش تابع لـ Anthropic.
+جزء من أفكار التأكد من الثغرات والتحقق من الإصلاح مستوحى من [Strix](https://github.com/usestrix/strix) (Apache-2.0)، ومكتوب هنا بصياغتنا. وأفكار تانية، زي تحديد مين يقدر يستغل كل ثغرة ومراجعة نتايج الأدوات التانية، جاية من [Claude Security](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/claude-security) بتاع Anthropic. رخصته مغلقة، فمفيش هنا أي نص أو كود منه، والمشروع ده مش تابع لـ Anthropic. وأفكار زي البحث عن نفس السبب في أماكن تانية، والصلاحية اللي بتفضل شغالة بعد ما المفروض تنتهي، وتشغيل git بحذر على مشاريع الغير، مستوحاة من [security-audit-skill](https://github.com/cloudflare/security-audit-skill) بتاعة Cloudflare (MIT)، ومكتوبة هنا بصياغتنا وكودنا.
 
 ## الرخصة
 [MIT](LICENSE)

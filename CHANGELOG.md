@@ -2,6 +2,23 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- More secrets are found in the code and the git history and hidden in every output: GitHub fine-grained, GitLab, SendGrid, npm, Stripe restricted and temporary AWS keys, Slack webhooks, Azure storage and Service Bus keys, and a fixed ASP.NET `machineKey`. The edit and commit check knows them too.
+- GitHub workflows: text from outsiders inside a command, pull request code checked out with the rights of the repository, and `write-all`.
+- ViewState without a check, `ObjectStateFormatter` and `SoapFormatter`.
+- Search for the same cause in other places after each finding, and questions about access that should have ended, a second id in a request, links built from the `Host` header, cache keys, exports, formulas in Excel files, and rules the documents promise.
+- Log lines are treated as text written by the attacker, never as instructions.
+
+### Fixed
+- A package audit that got no answer (no connection), or that covered only part of the packages, was reported as a pass. It is now "could not be decided", with the names of what was not audited. pnpm projects and projects without a lock file are named instead of skipped.
+- A git history search that was cut off, failed or ran on a shallow clone was reported as clean.
+- A workspace whose lock file is in a parent folder was reported as having none, and its packages were not audited.
+- A solution file in a subfolder was not found, so only one project was audited. On Linux and macOS the .NET audit never ran because of quotes around the file name.
+- The edit check said nothing when the path had a second spelling (short Windows names, links) or when git used another diff program.
+- Reading a project no longer starts a file monitor or hook named in its own git settings.
+
 ## [1.4.0] - 2026-12-22
 
 ### Added

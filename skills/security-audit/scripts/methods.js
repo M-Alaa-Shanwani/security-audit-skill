@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto'), { 
 
 // project files, also when the folder is not a git repository
 function projectFiles(root) {
-  const g = spawnSync('git', ['-C', root, '-c', 'core.quotepath=off', 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 1 << 28 }), out = [];
+  const g = spawnSync('git', [...require('./git.js').SAFE, '-C', root, '-c', 'core.quotepath=off', 'ls-files', '-co', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 1 << 28 }), out = [];
   const no = /(^|\/)(node_modules|\.git|\.claude|worktrees|bin|obj|publish|dist|security-reports)\//;
   if (g.status === 0) out.push(...g.stdout.split('\n').filter(Boolean));
   else (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name), r = path.relative(root, f).replace(/\\/g, '/'); if (e.isDirectory()) { if (!no.test(r + '/')) walk(f); } else out.push(r); } })(root);

@@ -33,7 +33,7 @@ function votes(root, D, id, evidence, route) {
 }
 // what the independent reviewer said about each fix, only if nothing was committed since
 function fixChecks(root, D) {
-  const T = path.join(D, 'team'), head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), p = json(path.join(T, 'patch.json'), {});
+  const T = path.join(D, 'team'), head = spawnSync('git', [...require('./git.js').SAFE, '-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim(), p = json(path.join(T, 'patch.json'), {});
   return p.head && p.head === head ? Object.fromEntries(tsv(path.join(T, 'patch-check.tsv')).map(r => [r[0], { d: (r[1] || '').toLowerCase(), why: r[2] || '' }])) : {};
 }
 module.exports = { votes, fixChecks };
@@ -116,7 +116,7 @@ if (cmd === 'claims') {
   fs.writeFileSync(t('claims.json'), JSON.stringify(all)); console.log(`${list.length} findings to check. One fresh helper per file:\n${made.map(n => '  ' + t(`claims-${n}.md`)).join('\n')}\nThen run report.js before again.`);
 }
 if (cmd === 'patch') {
-  const st = json(path.join(D, 'state.json'), {}), git = (...a) => spawnSync('git', ['-C', ROOT, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 1 << 28 }), base = st.base || st.commit, d = git('diff', '--no-ext-diff', '--no-textconv', '--no-color', `${base}..HEAD`, '--', '.', ':!security-reports', ':!*package-lock.json', ':!*yarn.lock');
+  const st = json(path.join(D, 'state.json'), {}), git = (...a) => spawnSync('git', [...require('./git.js').SAFE, '-C', ROOT, '-c', 'core.quotepath=off', ...a], { encoding: 'utf8', maxBuffer: 1 << 28 }), base = st.base || st.commit, d = git('diff', '--no-ext-diff', '--no-textconv', '--no-color', `${base}..HEAD`, '--', '.', ':!security-reports', ':!*package-lock.json', ':!*yarn.lock');
   if (!base || d.status) stop('The audited commit is not in this git history, so there is no diff to review', 1); if (!d.stdout.trim()) stop('No committed change since the audit', 1);
   const was = Object.fromEntries(tsv(path.join(D, 'before.tsv')).map(r => [r[0], r])), work = tsv(path.join(D, 'after-verdicts.tsv')).filter(r => was[r[0]] && /^(FAIL|PARTIAL)$/.test(was[r[0]][2]) && /^(PASS|PARTIAL)$/i.test(r[1])), told = tsv(path.join(D, 'effects.tsv')), proof = Object.fromEntries(tsv(path.join(D, 'challenge.tsv')).map(r => [r[0], r]));
   if (!work.length) stop('after-verdicts.tsv names no fixed finding yet', 1); fs.rmSync(t('patch-check.tsv'), { force: true });

@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -433,3 +433,95 @@ test('pull requests: the AI review runs only when it matters, and its answer dec
   for (const m of y.matchAll(/^\s*(?:- )?uses: (\S+)/gm)) assert.match(m[1], /@[0-9a-f]{40}$/);
   for (const m of y.matchAll(/^\s+run: \|?\n?([\s\S]*?)(?=\n\s+- |\n\s{8}\w+:|$)/gm)) assert.doesNotMatch(m[1], /\$\{\{/);
 });
+
+// ---- an audit that could not finish must not read as a pass
+const inTemp = (name, files, use) => {
+  const dir = mkdtempSync(path.join(tmpdir(), name)), g = (...a) => run('git', '-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...a);
+  const put = (f, text) => { mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); writeFileSync(path.join(dir, f), text); };
+  try { for (const [f, text] of Object.entries(files)) put(f, text); return use({ dir, g, put, draft: id => readFileSync(path.join(dir, 'security-reports/data/draft.tsv'), 'utf8').split('\n').map(l => l.split('\t')).find(c => c[0] === id) }); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+};
+// what Claude Code sends to the hook after an edit
+const afterEdit = file => { const r = spawnSync(process.execPath, [path.join(skill, 'scripts/check-changes.js'), '--hook'], { encoding: 'utf8', input: JSON.stringify({ tool_input: { file_path: file } }) }); return { code: r.status, out: r.stdout + r.stderr }; };
+const manifest = (extra = {}) => JSON.stringify({ name: 't', version: '1.0.0', dependencies: { lodash: '4.17.21' }, ...extra });
+const lock = JSON.stringify({ name: 't', version: '1.0.0', lockfileVersion: 3, packages: { '': { name: 't', version: '1.0.0', dependencies: { lodash: '4.17.21' } }, 'node_modules/lodash': { version: '4.17.21' } } });
+const offline = 'registry=http://127.0.0.1:9/\nfetch-retries=0\n';
+
+test('a package audit without a connection is not a pass', () => inTemp('demo-offline-', { 'package.json': manifest(), 'package-lock.json': lock, '.npmrc': offline }, t => {
+  node('scan.js', t.dir);
+  assert.equal(t.draft('SC-01')[2], 'MANUAL', t.draft('SC-01')[4]);
+  assert.match(t.draft('SC-01')[4], /npm/);
+}));
+
+test('packages that no audit covers are named, and a workspace uses the lock file above it', () => inTemp('demo-locks-', {
+  'package.json': JSON.stringify({ name: 'root', version: '1.0.0', workspaces: ['apps/*'] }), 'package-lock.json': lock, '.npmrc': offline,
+  'apps/web/package.json': manifest({ dependencies: { a: '1.0.0', b: '1.0.0', c: '1.0.0' } }), 'other/package.json': manifest(), 'other/pnpm-lock.yaml': 'lockfileVersion: 9\n',
+}, t => {
+  node('scan.js', t.dir);
+  assert.equal(t.draft('SC-01')[2], 'MANUAL');
+  assert.match(t.draft('SC-01')[4], /npm:\./);
+  assert.match(t.draft('SC-01')[4], /pnpm:other/);
+  assert.doesNotMatch(t.draft('SC-01')[4], /apps\/web/);
+  assert.notEqual(t.draft('SC-02')[2], 'FAIL', t.draft('SC-02')[4]);
+}));
+
+test('a shallow clone does not prove that the git history is clean', () => inTemp('demo-deep-', { 'a.cs': 'public class A { }\n' }, t => {
+  t.g('init', '-q'); t.g('add', '.'); t.g('commit', '-qm', 'one'); t.put('b.cs', 'public class B { }\n'); t.g('add', '.'); t.g('commit', '-qm', 'two');
+  node('scan.js', t.dir, '--no-deps'); assert.equal(t.draft('CF-01')[2], 'PASS');
+  const copy = path.join(t.dir, 'copy'); assert.equal(run('git', 'clone', '-q', '--depth', '1', 'file://' + (process.platform === 'win32' ? '/' : '') + t.dir.replace(/\\/g, '/'), copy).code, 0);
+  node('scan.js', copy, '--no-deps');
+  const row = readFileSync(path.join(copy, 'security-reports/data/draft.tsv'), 'utf8').split('\n').map(l => l.split('\t')).find(c => c[0] === 'CF-01');
+  assert.equal(row[2], 'MANUAL'); assert.match(row[4], /shallow/);
+}));
+
+// made-up values, put together here so that no scanner takes this file for a leak
+const made = { github: 'github_' + 'pat_' + '11AB'.repeat(16), gitlab: 'glp' + 'at-' + 'aB3x'.repeat(5), sendgrid: 'S' + 'G.' + 'aB3x'.repeat(5) + '.' + 'cD4y'.repeat(10), azure: 'Account' + 'Key=' + 'aB3x'.repeat(21) + 'ab==', slack: 'https://hooks.slack' + '.com/services/T0AB12CD3/B0AB12CD3/' + 'aB3x'.repeat(6) };
+test('finds tokens of more providers, now and in the git history, and never prints them', () => {
+  for (const [name, value] of Object.entries(made)) inTemp('demo-token-', { 'src/Mailer.cs': `public class Mailer\n{\n    string v = "${value}";\n}\n` }, t => {
+    t.g('init', '-q'); const guard = afterEdit(path.join(t.dir, 'src/Mailer.cs')); t.g('add', '.'); t.g('commit', '-qm', 'one');
+    const now = node('scan.js', t.dir, '--no-deps').out; assert.equal(t.draft('CF-01')[2], 'FAIL', name);
+    const shown = node('scan.js', 'read', t.dir, 'Mailer.cs').out;
+    assert.match(guard.out, /SECRET-KEY/, name);
+    t.put('src/Mailer.cs', 'public class Mailer { }\n'); t.g('add', '.'); t.g('commit', '-qm', 'two');
+    const later = node('scan.js', t.dir, '--no-deps', '--full').out; assert.equal(t.draft('CF-01')[2], 'PARTIAL', name + ' in history');
+    const secretPart = value.slice(-16); for (const out of [now, shown, later, guard.out]) assert.ok(!out.includes(secretPart), name + ' printed');
+  });
+});
+
+test('a fixed machine key and ViewState without a check are found', () => inTemp('demo-forms-', { 'Web.config': `<configuration><system.web>\n<machineKey validationKey="${'A1B2C3D4'.repeat(16)}" decryptionKey="${'0F1E2D3C'.repeat(8)}" validation="SHA1" />\n<pages enableViewStateMac="false" />\n</system.web></configuration>\n` }, t => {
+  const out = node('scan.js', t.dir, '--no-deps').out;
+  assert.equal(t.draft('CF-01')[2], 'FAIL'); assert.equal(t.draft('IN-06')[2], 'FAIL');
+  assert.ok(!(out + node('scan.js', 'read', t.dir, 'Web.config').out).includes('A1B2C3D4A1B2'));
+}));
+
+const workflow = (on, step, extra = '') => `on:\n  ${on}:\n${extra}jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n${step}`;
+test('workflow steps that run text from outside are found, a safe use is not', () => {
+  const sc04 = yml => inTemp('demo-ci-', { '.github/workflows/a.yml': yml }, t => { node('scan.js', t.dir, '--no-deps'); return t.draft('SC-04'); });
+  const title = '${{ github.event.pull_request.title }}';
+  assert.deepEqual(sc04(workflow('pull_request_target', `      - run: |\n          echo hello\n          echo "${title}"\n`)).slice(2, 4), ['FAIL', 'High']);
+  assert.deepEqual(sc04(workflow('pull_request', `      - run: echo "\${{ github.head_ref }}"\n`)).slice(2, 4), ['FAIL', 'Medium']);
+  assert.deepEqual(sc04(workflow('pull_request_target', `      - uses: actions/checkout@v4\n        with:\n          ref: \${{ github.event.pull_request.head.sha }}\n`)).slice(2, 4), ['FAIL', 'High']);
+  assert.equal(sc04(workflow('pull_request', '      - run: echo hi\n', 'permissions: write-all\n'))[2], 'PARTIAL');
+  assert.equal(sc04(workflow('pull_request', `      - env:\n          TITLE: ${title}\n        run: echo "$TITLE"\n      - run: |\n          echo hi\n        env:\n          T: ${title}\n`))[2], 'PASS');
+});
+
+test('reading a repository does not start a program that its git settings name', () => inTemp('demo-gitcfg-', { 'a.cs': 'public class A { }\n' }, t => {
+  t.g('init', '-q'); t.g('add', '.'); t.g('commit', '-qm', 'one');
+  t.put('.git/probe.sh', '#!/bin/sh\necho ran >> "$(dirname "$0")/ran.txt"\n'); run('chmod', '+x', path.join(t.dir, '.git/probe.sh'));
+  t.g('config', 'core.fsmonitor', path.join(t.dir, '.git/probe.sh').replace(/\\/g, '/'));
+  t.g('status'); const marker = path.join(t.dir, '.git/ran.txt'); assert.ok(existsSync(marker), 'the probe itself works'); rmSync(marker);
+  node('scan.js', t.dir, '--no-deps'); node('report.js', 'before', t.dir, '--allow-missing', '--lang', 'en'); node('report.js', 'status', t.dir); node('scan.js', 'methods', t.dir); node('team.js', 'split', t.dir);
+  assert.ok(!existsSync(marker), 'the scan started it');
+}));
+
+test('the guardrail check still sees the changes when another diff program is set', () => inTemp('demo-extdiff-', { 'a.cs': 'public class A { }\n' }, t => {
+  t.g('init', '-q'); t.g('add', '.'); t.g('commit', '-qm', 'one'); t.g('config', 'diff.external', 'true');
+  t.put('a.cs', 'public class A { object q = db.O.FromSqlRaw($"SELECT {name}"); }\n');
+  assert.match(afterEdit(path.join(t.dir, 'a.cs')).out, /SQL-CONCAT/);
+}));
+
+test('the edit check works when the folder is reached under a second name', () => inTemp('demo-link-', { 'real/a.cs': 'public class A { }\n' }, t => {
+  const real = path.join(t.dir, 'real'), link = path.join(t.dir, 'link'); run('git', '-C', real, 'init', '-q'); symlinkSync(real, link, 'junction');
+  writeFileSync(path.join(real, 'a.cs'), 'public class A { object q = db.O.FromSqlRaw($"SELECT {name}"); }\n');
+  assert.match(afterEdit(path.join(link, 'a.cs')).out, /SQL-CONCAT/);
+}));
